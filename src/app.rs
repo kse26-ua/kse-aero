@@ -5205,5 +5205,7 @@ fn configure_studio_style(ctx: &egui::Context) {
     visuals.panel_fill = Color32::from_rgb(22, 26, 35);
     visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(28, 33, 44);
     visuals.selection.bg_fill = Color32::from_rgb(45, 118, 210);
-    ctx.set_visuals(visuals);
+    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
+    ctx.set_visuals_of(egui::Theme::Light, visuals);
 }

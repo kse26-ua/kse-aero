@@ -59,7 +59,7 @@ jobs:
 
   build-macos:
     name: macOS (Universal arm64 + x86_64 .app)
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -73,8 +73,8 @@ jobs:
       - name: Strict clippy check
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Run release test suite (Apple Silicon native)
-        run: cargo test --release --target aarch64-apple-darwin
+      - name: Run release test suite
+        run: cargo test --release
 
       - name: Build Apple Silicon (arm64) & Intel (x86_64) binaries
         run: |

@@ -175,9 +175,23 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native(
+    let run_res = eframe::run_native(
         "KSE Aero — 3D Aerodynamic Studio",
         native_options,
         Box::new(move |cc| Ok(Box::new(KseAeroApp::new(cc, initial_file, self_test_cfg)))),
-    )
+    );
+    if let Err(ref err) = run_res {
+        if !self_test_gui {
+            let msg = format!(
+                "KSE Aero could not initialize its 3D graphics window:\n\n{err}\n\n\
+                 Please ensure your GPU driver supports OpenGL 2.0+ (in VirtualBox / VMs, enable 3D Acceleration)."
+            );
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("KSE Aero — Startup Error")
+                .set_description(&msg)
+                .show();
+        }
+    }
+    run_res
 }
