@@ -10,7 +10,8 @@ fn main() {
         res.set("CompanyName", "Andrii Tatarenkov");
         res.set("LegalCopyright", "Copyright (c) 2026 Andrii Tatarenkov");
         if let Err(err) = res.compile() {
-            println!("cargo:warning=failed to embed Windows icon resource: {err}");
+            eprintln!("cargo:warning=failed to embed Windows icon resource: {err}");
+            std::process::exit(1);
         }
     }
 }

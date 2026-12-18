@@ -1,4 +1,8 @@
 #![cfg_attr(
+    all(not(debug_assertions), not(test), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
+#![cfg_attr(
     not(test),
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]

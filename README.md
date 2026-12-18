@@ -271,7 +271,15 @@ Open **`Mesh & Overlays`** in the bottom dock (or via **`Tools`**):
 
 ---
 
-## Build, Desktop Integration & CLI Automation
+## Download, Build & CLI Automation
+
+### Pre-built Binaries (GitHub Releases)
+
+Download the latest standalone archive from the [GitHub Releases](https://github.com/kse26-ua/kse-aero/releases) page:
+
+- **Windows (`x86_64`, `kse-aero-v*-windows-x86_64.zip`):** extract the ZIP archive to any folder and double-click `kse-aero.exe` (no extra DLLs or runtime required; if Windows SmartScreen prompts on an unsigned open-source binary, choose **More info -> Run anyway**).
+- **macOS (`Universal Apple Silicon & Intel`, `kse-aero-v*-macos-universal.zip`):** extract the ZIP archive and drag `KSE Aero.app` to `Applications`. Because the bundle is ad-hoc signed, on first launch run `xattr -cr "/Applications/KSE Aero.app"` (or Right-click -> **Open**).
+- **Linux (`x86_64`, `kse-aero-v*-linux-x86_64.tar.gz`):** extract the tarball, run `./kse-aero --install-desktop` once to register the launcher and icon, then launch `./kse-aero`.
 
 ### Build Release Binary
 
