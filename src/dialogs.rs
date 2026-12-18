@@ -15,6 +15,7 @@ use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
+#[cfg(not(target_os = "macos"))]
 use std::thread;
 
 use eframe::egui::{self, Color32, RichText, ScrollArea};
@@ -219,7 +220,7 @@ impl FileDialogService {
         let exts: Vec<&'static str> = filter_exts.to_vec();
         let is_save = intent.is_save();
 
-        thread::spawn(move || {
+        let run_dialog = move || -> DialogSelection {
             let outcome = catch_unwind(AssertUnwindSafe(|| {
                 let mut dlg = rfd::FileDialog::new().set_title(&title);
                 if start_dir.is_dir() {
@@ -240,7 +241,7 @@ impl FileDialogService {
                 }
             }));
 
-            let selection = match outcome {
+            match outcome {
                 Ok(Some(path)) => DialogSelection::Picked(path),
                 Ok(None) => DialogSelection::Cancelled,
                 Err(payload) => {
@@ -253,11 +254,25 @@ impl FileDialogService {
                     };
                     DialogSelection::Failed(msg)
                 }
-            };
+            }
+        };
 
+        // AppKit (NSOpenPanel / NSSavePanel) on macOS requires running on the main thread;
+        // Linux and Windows run on a background thread so the 3D viewport remains responsive.
+        #[cfg(target_os = "macos")]
+        {
+            let selection = run_dialog();
             let _ = tx.send(DialogOutcome { intent, selection });
             ctx.request_repaint();
-        });
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            thread::spawn(move || {
+                let selection = run_dialog();
+                let _ = tx.send(DialogOutcome { intent, selection });
+                ctx.request_repaint();
+            });
+        }
     }
 
     /// Open the built-in `egui` file browser modal directly (works identically on all platforms
@@ -832,6 +847,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn native_rfd_async_portal_poll_never_panics_without_tokio_runtime() {
         use std::future::Future;
