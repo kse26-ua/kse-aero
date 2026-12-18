@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#132036"/>
+      <stop offset="100%" stop-color="#090F1A"/>
+    </linearGradient>
+    <linearGradient id="cpGrad" x1="15%" y1="15%" x2="88%" y2="88%">
+      <stop offset="0%" stop-color="#1D8BFF"/>
+      <stop offset="44%" stop-color="#38E4FF"/>
+      <stop offset="76%" stop-color="#FFD166"/>
+      <stop offset="100%" stop-color="#FF5E36"/>
+    </linearGradient>
+    <linearGradient id="fuseGrad" x1="80%" y1="20%" x2="20%" y2="80%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded dark aerospace badge -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bgGrad)" stroke="#35568A" stroke-width="7"/>
+
+  <!-- Symmetric Mach wave / streamline arcs around nose (204, 52) -->
+  <path d="M 42 134 C 76 66, 138 38, 208 40" fill="none" stroke="#38BDF8" stroke-width="6.5" stroke-linecap="round" opacity="0.72"/>
+  <path d="M 122 214 C 190 180, 218 118, 216 48" fill="none" stroke="#F59E0B" stroke-width="6" stroke-linecap="round" opacity="0.62"/>
+
+  <!-- Perfectly symmetric swept 3D UAV main wings (symmetric across x + y = 256 diagonal) -->
+  <polygon points="158,98 48,68 34,86 122,134 122,134 170,222 188,208 158,98" fill="url(#cpGrad)" stroke="#F1F5F9" stroke-width="3.5" stroke-linejoin="round"/>
+
+  <!-- Subtle symmetric 3D panel chord lines on port and starboard wings -->
+  <line x1="118" y1="88" x2="98" y2="120" stroke="#0F172A" stroke-width="2.0" opacity="0.32"/>
+  <line x1="82" y1="78" x2="66" y2="103" stroke="#0F172A" stroke-width="2.0" opacity="0.32"/>
+  <line x1="168" y1="138" x2="136" y2="158" stroke="#0F172A" stroke-width="2.0" opacity="0.32"/>
+  <line x1="178" y1="174" x2="153" y2="190" stroke="#0F172A" stroke-width="2.0" opacity="0.32"/>
+
+  <!-- Symmetric V-tail / stabilizer -->
+  <polygon points="96,160 46,148 38,162 78,178 78,178 94,218 108,210 96,160" fill="#38BDF8" stroke="#F1F5F9" stroke-width="3.0" stroke-linejoin="round"/>
+
+  <!-- Sleek symmetric UAV fuselage along 45-deg flight vector (68,188) -> (204,52) -->
+  <polygon points="206,50 192,82 94,180 66,190 76,162 174,64" fill="url(#fuseGrad)" stroke="#0F172A" stroke-width="3.2" stroke-linejoin="round"/>
+
+  <!-- Canopy / sensor dome accent -->
+  <polygon points="186,70 176,90 155,101 166,80" fill="#0EA5E9" opacity="0.92"/>
+</svg>

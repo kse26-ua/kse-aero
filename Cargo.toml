@@ -1,0 +1,34 @@
+[package]
+name = "kse-aero"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+authors = ["Andrii Tatarenkov <andrii.tatarenkov.26@kse.org.ua>"]
+license = "MIT"
+description = "KSE Aero — 3D Aerodynamic Studio for panel-vortex & boundary-layer solving, parametric high-lift design, OpenGL 3D visualization, polar analysis, and Excel reporting."
+repository = "https://github.com/kse26-ua/kse-aero"
+keywords = ["aerodynamics", "panel-method", "cfd", "3d-viewer", "aircraft"]
+categories = ["science", "simulation", "gui", "visualization"]
+
+[dependencies]
+pansym98 = { git = "https://github.com/kse26-ua/pansym98-rs", branch = "main" }
+eframe = { version = "0.31", default-features = false, features = [
+    "accesskit",
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+egui_plot = "0.31"
+glow = "0.16"
+rfd = "0.15"
+arboard = "3.4"
+rust_xlsxwriter = "0.84"
+png = "0.17"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
