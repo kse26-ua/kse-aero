@@ -377,7 +377,7 @@ fn intersect_quad_plane(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let mut out = Vec::with_capacity(hits.len() / 2);
-    for pair in hits.chunks_exact(2) {
+    for pair in hits.as_chunks::<2>().0 {
         out.push((pair[0].0, pair[1].0, pair[0].1, pair[1].1));
     }
     out

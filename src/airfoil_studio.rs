@@ -1159,7 +1159,7 @@ fn draw_airfoil_canvas(
     painter.rect_stroke(
         rect,
         6.0,
-        Stroke::new(1.0, Color32::from_rgb(52, 72, 102)),
+        Stroke::new(1.0_f32, Color32::from_rgb(52, 72, 102)),
         egui::StrokeKind::Inside,
     );
 
@@ -1203,7 +1203,7 @@ fn draw_airfoil_canvas(
         };
         painter.line_segment(
             [Pos2::new(px, rect.top() + 4.0), Pos2::new(px, rect.bottom() - 4.0)],
-            Stroke::new(1.0, col),
+            Stroke::new(1.0_f32, col),
         );
     }
     for ky in -4..=4 {
@@ -1217,14 +1217,14 @@ fn draw_airfoil_canvas(
             };
             painter.line_segment(
                 [Pos2::new(rect.left() + 6.0, py), Pos2::new(rect.right() - 6.0, py)],
-                Stroke::new(1.0, col),
+                Stroke::new(1.0_f32, col),
             );
         }
     }
 
     // Quarter-chord 0.25c aerodynamic center marker
     let qc = to_screen(0.25, 0.0);
-    painter.circle_stroke(qc, 4.5, Stroke::new(1.2, Color32::from_rgb(120, 165, 220)));
+    painter.circle_stroke(qc, 4.5, Stroke::new(1.2_f32, Color32::from_rgb(120, 165, 220)));
 
     // Smooth cubic-spline preview curve + mean camber curve
     let dense_ts: Vec<f64> = (0..65)
@@ -1246,16 +1246,16 @@ fn draw_airfoil_canvas(
         for w in cam_pts.windows(2).step_by(2) {
             painter.line_segment(
                 [w[0], w[1]],
-                Stroke::new(1.1, Color32::from_rgba_unmultiplied(150, 225, 160, 130)),
+                Stroke::new(1.1_f32, Color32::from_rgba_unmultiplied(150, 225, 160, 130)),
             );
         }
         painter.add(egui::Shape::line(
             up_pts,
-            Stroke::new(2.2, Color32::from_rgb(76, 185, 255)),
+            Stroke::new(2.2_f32, Color32::from_rgb(76, 185, 255)),
         ));
         painter.add(egui::Shape::line(
             lo_pts,
-            Stroke::new(2.2, Color32::from_rgb(255, 132, 90)),
+            Stroke::new(2.2_f32, Color32::from_rgb(255, 132, 90)),
         ));
     }
 
@@ -1364,7 +1364,7 @@ fn draw_airfoil_canvas(
             painter.rect_stroke(
                 box_rect,
                 2.0,
-                Stroke::new(1.2, Color32::from_rgb(105, 190, 255)),
+                Stroke::new(1.2_f32, Color32::from_rgb(105, 190, 255)),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1401,7 +1401,7 @@ fn draw_airfoil_canvas(
             painter.circle_filled(sp, 5.2, Color32::from_rgb(255, 230, 95));
         } else if is_sel {
             painter.circle_filled(sp, 5.5, Color32::from_rgb(255, 215, 65));
-            painter.circle_stroke(sp, 6.5, Stroke::new(1.3, Color32::WHITE));
+            painter.circle_stroke(sp, 6.5, Stroke::new(1.3_f32, Color32::WHITE));
         } else {
             painter.circle_filled(sp, 3.1, base_col);
         }

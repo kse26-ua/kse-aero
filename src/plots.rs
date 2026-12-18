@@ -505,7 +505,7 @@ fn draw_series_in_egui_plot(
                         Points::new(PlotPoints::from(s.points.clone()))
                             .name(&s.name)
                             .color(col)
-                            .radius(5.5)
+                            .radius(5.5_f32)
                             .shape(MarkerShape::Diamond),
                     );
                 } else {

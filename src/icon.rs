@@ -361,7 +361,7 @@ fn decode_embedded_icon() -> Option<IconData> {
         png::ColorType::Rgba => raw.to_vec(),
         png::ColorType::Rgb => {
             let mut out = Vec::with_capacity((info.width as usize) * (info.height as usize) * 4);
-            for chunk in raw.chunks_exact(3) {
+            for chunk in raw.as_chunks::<3>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             out
@@ -449,7 +449,9 @@ mod tests {
 
         // Count intermediate anti-aliased border pixels (0 < alpha < 255)
         let smooth_edge_pixels = icon22
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|px| px[3] > 4 && px[3] < 251)
             .count();
         assert!(

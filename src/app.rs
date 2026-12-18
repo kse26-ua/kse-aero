@@ -4669,7 +4669,7 @@ impl KseAeroApp {
         parent_ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card_rect), |ui| {
             egui::Frame::window(ui.style())
                 .fill(Color32::from_rgba_unmultiplied(18, 24, 36, 236))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(46, 68, 102)))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(46, 68, 102)))
                 .corner_radius(CornerRadius::same(12))
                 .inner_margin(egui::Margin::same(22))
                 .show(ui, |ui| {
@@ -4847,7 +4847,7 @@ impl KseAeroApp {
             painter.rect_stroke(
                 card_rect,
                 CornerRadius::same(6),
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 140, 170, 95)),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(120, 140, 170, 95)),
                 egui::StrokeKind::Inside,
             );
 
@@ -4877,7 +4877,7 @@ impl KseAeroApp {
             painter.rect_stroke(
                 Rect::from_min_size(Pos2::new(bar_x, bar_y0), Vec2::new(bar_w, bar_h)),
                 CornerRadius::ZERO,
-                Stroke::new(1.0, text_col),
+                Stroke::new(1.0_f32, text_col),
                 egui::StrokeKind::Inside,
             );
 
@@ -4889,7 +4889,7 @@ impl KseAeroApp {
                     - frac * (self.colormap.max_val - self.colormap.min_val);
                 painter.line_segment(
                     [Pos2::new(bar_x + bar_w, y), Pos2::new(bar_x + bar_w + 4.0, y)],
-                    Stroke::new(1.0, text_col),
+                    Stroke::new(1.0_f32, text_col),
                 );
                 painter.text(
                     Pos2::new(bar_x + bar_w + 7.0, y),
@@ -5101,26 +5101,22 @@ fn edit_transform_inline(ui: &mut egui::Ui, salt: &str, tf: &mut Transform3D) ->
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Move:");
-                for k in 0..3 {
-                    ch |= ui
-                        .add(egui::DragValue::new(&mut tf.translate[k]).speed(0.02))
-                        .changed();
+                for v in &mut tf.translate {
+                    ch |= ui.add(egui::DragValue::new(v).speed(0.02)).changed();
                 }
             });
             ui.horizontal(|ui| {
                 ui.label("Rot°:");
-                for k in 0..3 {
-                    ch |= ui
-                        .add(egui::DragValue::new(&mut tf.rotate_deg[k]).speed(0.5))
-                        .changed();
+                for v in &mut tf.rotate_deg {
+                    ch |= ui.add(egui::DragValue::new(v).speed(0.5)).changed();
                 }
             });
             ui.horizontal(|ui| {
                 ui.label("Scale:");
-                for k in 0..3 {
+                for v in &mut tf.scale {
                     ch |= ui
                         .add(
-                            egui::DragValue::new(&mut tf.scale[k])
+                            egui::DragValue::new(v)
                                 .speed(0.02)
                                 .range(-100.0..=100.0),
                         )
