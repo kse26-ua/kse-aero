@@ -198,13 +198,13 @@ pub fn export_xlsx(doc: &StudioDocument, active_regime: usize, path: &Path) -> R
         .map_err(|e| e.to_string())?;
 
         let cols = [
-            "IBLOCK", "KGSS", "Z_m", "Y_m", "Chord_m", "Area_m2", "CY_strip", "CN_strip",
-            "MZ_strip", "Gamma",
+            "NBL", "KGSS", "CHORD", "AREA", "XB", "YB", "ZB", "X", "Y", "Z", "CN", "CX", "CY",
+            "CZ", "MX_cg", "MY_cg", "MZ_cg", "MX_loc", "MY_loc", "MZ_loc", "GVOR",
         ];
         for (c, &h) in cols.iter().enumerate() {
             ws.write_with_format(2, c as u16, h, &hdr_fmt)
                 .map_err(|e| e.to_string())?;
-            ws.set_column_width(c as u16, 12.0)
+            ws.set_column_width(c as u16, if c <= 1 { 7.0 } else { 11.5 })
                 .map_err(|e| e.to_string())?;
         }
 
@@ -214,21 +214,43 @@ pub fn export_xlsx(doc: &StudioDocument, active_regime: usize, path: &Path) -> R
                 .map_err(|e| e.to_string())?;
             ws.write_number(row, 1, sa.kgss as f64)
                 .map_err(|e| e.to_string())?;
-            ws.write_number_with_format(row, 2, sa.te_mid.z, &num4)
+            ws.write_number_with_format(row, 2, sa.chord, &num4)
                 .map_err(|e| e.to_string())?;
-            ws.write_number_with_format(row, 3, sa.te_mid.y, &num4)
+            ws.write_number_with_format(row, 3, sa.area, &num5)
                 .map_err(|e| e.to_string())?;
-            ws.write_number_with_format(row, 4, sa.chord, &num4)
+            ws.write_number_with_format(row, 4, sa.ref_pt.x, &num4)
                 .map_err(|e| e.to_string())?;
-            ws.write_number_with_format(row, 5, sa.area, &num5)
+            ws.write_number_with_format(row, 5, sa.ref_pt.y, &num4)
                 .map_err(|e| e.to_string())?;
-            ws.write_number_with_format(row, 6, sa.cy, &num5)
+            ws.write_number_with_format(row, 6, sa.ref_pt.z, &num4)
                 .map_err(|e| e.to_string())?;
-            ws.write_number_with_format(row, 7, sa.cn, &num5)
+            ws.write_number_with_format(row, 7, sa.force_xyz.x, &num5)
                 .map_err(|e| e.to_string())?;
-            ws.write_number_with_format(row, 8, sa.mz, &num5)
+            ws.write_number_with_format(row, 8, sa.force_xyz.y, &num5)
                 .map_err(|e| e.to_string())?;
-            ws.write_number_with_format(row, 9, sa.gvor, &num5)
+            ws.write_number_with_format(row, 9, sa.force_xyz.z, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 10, sa.nbl_cn, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 11, sa.cx, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 12, sa.cy, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 13, sa.cz, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 14, sa.moment_cg.x, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 15, sa.moment_cg.y, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 16, sa.moment_cg.z, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 17, sa.moment_local.x, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 18, sa.moment_local.y, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 19, sa.moment_local.z, &num5)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 20, sa.gvor, &num5)
                 .map_err(|e| e.to_string())?;
         }
 
@@ -236,14 +258,14 @@ pub fn export_xlsx(doc: &StudioDocument, active_regime: usize, path: &Path) -> R
             let last_row = 2 + (sol.strip_aero.len() as u32);
             let mut ch_span = Chart::new(ChartType::ScatterSmoothWithMarkers);
             ch_span.title().set_name("Spanwise Lift Distribution CY(Z)");
-            ch_span.x_axis().set_name("Z, m");
+            ch_span.x_axis().set_name("ZB, m");
             ch_span.y_axis().set_name("CY_strip");
             ch_span
                 .add_series()
                 .set_name("CY_strip")
-                .set_categories(("Strip_Loads", 3, 2, last_row, 2))
-                .set_values(("Strip_Loads", 3, 6, last_row, 6));
-            ws.insert_chart(2, 11, &ch_span)
+                .set_categories(("Strip_Loads", 3, 6, last_row, 6))
+                .set_values(("Strip_Loads", 3, 12, last_row, 12));
+            ws.insert_chart(2, 22, &ch_span)
                 .map_err(|e| e.to_string())?;
         }
     }
@@ -402,6 +424,50 @@ pub fn format_polar_tsv(doc: &StudioDocument) -> String {
     out
 }
 
+/// Format per-strip NBL aerodynamic loads for the active regime as tab-separated values (TSV)
+/// matching all 21 columns of Lab 7 / `.ou` NBL Tables 1 & 2 for 1-click Excel pasting.
+pub fn format_strip_loads_tsv(doc: &StudioDocument, active_regime: usize) -> String {
+    let Some(sol) = doc
+        .regimes
+        .get(active_regime.min(doc.regimes.len().saturating_sub(1)))
+    else {
+        return String::new();
+    };
+    let mut out = String::with_capacity(sol.strip_aero.len() * 190 + 256);
+    let _ = writeln!(
+        out,
+        "NBL\tKGSS\tCHORD\tAREA\tXB\tYB\tZB\tX\tY\tZ\tCN\tCX\tCY\tCZ\tMX_cg\tMY_cg\tMZ_cg\tMX_loc\tMY_loc\tMZ_loc\tGVOR"
+    );
+    for sa in &sol.strip_aero {
+        let _ = writeln!(
+            out,
+            "{}\t{}\t{:.5}\t{:.6}\t{:.5}\t{:.5}\t{:.5}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}",
+            sa.strip_id,
+            sa.kgss,
+            sa.chord,
+            sa.area,
+            sa.ref_pt.x,
+            sa.ref_pt.y,
+            sa.ref_pt.z,
+            sa.force_xyz.x,
+            sa.force_xyz.y,
+            sa.force_xyz.z,
+            sa.nbl_cn,
+            sa.cx,
+            sa.cy,
+            sa.cz,
+            sa.moment_cg.x,
+            sa.moment_cg.y,
+            sa.moment_cg.z,
+            sa.moment_local.x,
+            sa.moment_local.y,
+            sa.moment_local.z,
+            sa.gvor,
+        );
+    }
+    out
+}
+
 /// Partition contiguous regimes sharing `(Mach, Beta, Hekr)` into distinct chart series
 /// so multi-Mach / multi-altitude decks (e.g. LR1–LR3) plot without zig-zag wraparound lines.
 pub fn contiguous_regime_runs(regimes: &[RegimeSolution]) -> Vec<(String, usize, usize)> {
@@ -500,6 +566,13 @@ next
 
         let csv_text = fs::read_to_string(&tmp_csv).unwrap();
         assert_eq!(csv_text.lines().count(), 3);
+
+        let strip_tsv = format_strip_loads_tsv(&doc, 1);
+        let first_line = strip_tsv.lines().next().expect("header line");
+        assert_eq!(first_line.split('\t').count(), 21);
+        assert!(first_line.contains("CHORD\tAREA\tXB\tYB\tZB"));
+        assert!(first_line.contains("MX_loc\tMY_loc\tMZ_loc\tGVOR"));
+        assert!(strip_tsv.lines().count() >= 5);
 
         let _ = fs::remove_file(&tmp_xlsx);
         let _ = fs::remove_file(&tmp_csv);

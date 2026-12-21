@@ -1691,7 +1691,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kse-aero"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "eframe",
@@ -2288,7 +2288,7 @@ dependencies = [
 [[package]]
 name = "pansym98"
 version = "0.1.0"
-source = "git+https://github.com/kse26-ua/pansym98-rs?branch=main#739b55f414de24ad534f7fafbba13ed57c1494c8"
+source = "git+https://github.com/kse26-ua/pansym98-rs?branch=main#47fe3f8a49428de9653363195b6b23b62ae85b88"
 
 [[package]]
 name = "parking"

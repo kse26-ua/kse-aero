@@ -33,7 +33,9 @@ use crate::colormap::{parse_visual_cfg_str, ColormapConfig, PaletteKind};
 use crate::dialogs::{
     copy_text_to_clipboard, DialogIntent, DialogOutcome, DialogSelection, FileDialogService,
 };
-use crate::export_excel::{export_polar_csv, export_xlsx, format_polar_tsv, total_drag_and_ld};
+use crate::export_excel::{
+    export_polar_csv, export_xlsx, format_polar_tsv, format_strip_loads_tsv, total_drag_and_ld,
+};
 use crate::icon::{BrandTextures, ABOUT_ICON_PT, CARD_ICON_PT, TOOLBAR_ICON_PT};
 use crate::io_legacy::{
     decode_text_smart, write_scalar_geo_file, DocumentSource, OverlayObject, ScalarField,
@@ -45,7 +47,7 @@ use crate::mechanization::{
 };
 use crate::plots::{
     show_plots_comparison_bar, show_plots_panel, show_polar_chart_pane, LocalChartKind,
-    PendingChartPng, PlotsState, ResultsViewMode,
+    PendingChartPng, PlotsState, ResultsTableMode, ResultsViewMode,
 };
 use crate::renderer::gl_viewport::{FrameCaptureRequest, GlPaintParams, GlViewportRenderer};
 use crate::renderer::mesh_gpu::{
@@ -650,6 +652,7 @@ impl KseAeroApp {
                 self.modified_from_disk_source = false;
                 self.sync_mechanization_baseline_from_doc();
                 self.active_regime = select_cruise_regime_index(&self.doc.regimes);
+                self.plots_state.auto_select_polar_kind(&self.doc.regimes);
                 self.selected_panel = None;
                 self.selected_strip = select_default_wing_strip(&self.doc.mesh.strips);
                 self.diagnostics_report = None;
@@ -1051,6 +1054,7 @@ impl KseAeroApp {
                 self.doc.regimes = regs;
                 self.solved_revision = Some(self.input_revision);
                 self.active_regime = default_idx.min(count.saturating_sub(1));
+                self.plots_state.auto_select_polar_kind(&self.doc.regimes);
                 if matches!(
                     self.scalar_field,
                     ScalarField::ElementId | ScalarField::CustomGeoScalar
@@ -2810,6 +2814,7 @@ impl KseAeroApp {
                                     show_polar_chart_pane(
                                         ui,
                                         &self.doc,
+                                        self.document_revision,
                                         self.active_regime,
                                         &mut self.plots_state,
                                         left_w,
@@ -2832,6 +2837,7 @@ impl KseAeroApp {
                             show_plots_panel(
                                 ui,
                                 &self.doc,
+                                self.document_revision,
                                 self.active_regime,
                                 &mut self.selected_strip,
                                 &mut self.plots_state,
@@ -4385,18 +4391,51 @@ impl KseAeroApp {
             ui.label("No solved aerodynamic regimes available.");
             return;
         }
-        ui.horizontal(|ui| {
-            if ui.button("📋 Copy Table (TSV for Excel)").clicked() {
-                let tsv = format_polar_tsv(&self.doc);
-                match copy_text_to_clipboard(&tsv) {
-                    Ok(()) => {
-                        self.status_msg =
-                            "Polar table copied to clipboard (paste with Ctrl+V in Excel).".into();
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(
+                &mut self.plots_state.table_mode,
+                ResultsTableMode::GlobalPolar,
+                "🌐 Global Polar",
+            )
+            .on_hover_text("Integral aircraft aerodynamic coefficients across all flight regimes");
+            ui.selectable_value(
+                &mut self.plots_state.table_mode,
+                ResultsTableMode::StripLoadsNbl,
+                "📐 Strip Loads (NBL)",
+            )
+            .on_hover_text(
+                "Per-strip chord, area, reference coordinates (XB, YB, ZB), forces, and local moments for the active regime",
+            );
+            ui.separator();
+            match self.plots_state.table_mode {
+                ResultsTableMode::GlobalPolar => {
+                    if ui.button("📋 Copy Polar (TSV)").clicked() {
+                        let tsv = format_polar_tsv(&self.doc);
+                        match copy_text_to_clipboard(&tsv) {
+                            Ok(()) => {
+                                self.status_msg =
+                                    "Polar table copied to clipboard (paste with Ctrl+V in Excel)."
+                                        .into();
+                            }
+                            Err(e) => self.error_banner = Some(e),
+                        }
                     }
-                    Err(e) => self.error_banner = Some(e),
+                }
+                ResultsTableMode::StripLoadsNbl => {
+                    if ui.button("📋 Copy Strip Loads (TSV)").clicked() {
+                        let tsv = format_strip_loads_tsv(&self.doc, self.active_regime);
+                        match copy_text_to_clipboard(&tsv) {
+                            Ok(()) => {
+                                self.status_msg =
+                                    "Per-strip NBL table copied to clipboard (paste with Ctrl+V in Excel)."
+                                        .into();
+                            }
+                            Err(e) => self.error_banner = Some(e),
+                        }
+                    }
                 }
             }
-            if ui.button("📊 Export Excel Workbook (.xlsx)").clicked() {
+            if ui.button("📊 Export Excel (.xlsx)").clicked() {
                 let stem = self.default_stem();
                 self.dialogs.request_native(
                     DialogIntent::ExportXlsx,
@@ -4407,63 +4446,139 @@ impl KseAeroApp {
         });
         ui.add_space(3.0);
 
-        egui::ScrollArea::both()
-            .id_salt("kse_polar_table_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-            egui::Grid::new("kse_polar_table_grid")
-                .striped(true)
-                .spacing([12.0, 4.0])
-                .show(ui, |ui| {
-                    for h in [
-                        "#", "Mach", "Alpha°", "Beta°", "CX", "CY", "CZ", "MX", "MY", "MZ", "CXV",
-                        "CYV", "CX_TREN", "CX_SK-Y", "CX_TOT", "CXIND", "LAMBDAEF", "K (L/D)",
-                    ] {
-                        ui.strong(h);
-                    }
-                    ui.end_row();
+        match self.plots_state.table_mode {
+            ResultsTableMode::GlobalPolar => {
+                egui::ScrollArea::both()
+                    .id_salt("kse_polar_table_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Grid::new("kse_polar_table_grid")
+                            .striped(true)
+                            .spacing([12.0, 4.0])
+                            .show(ui, |ui| {
+                                for h in [
+                                    "#", "Mach", "Alpha°", "Beta°", "CX", "CY", "CZ", "MX", "MY",
+                                    "MZ", "CXV", "CYV", "CX_TREN", "CX_SK-Y", "CX_TOT", "CXIND",
+                                    "LAMBDAEF", "K (L/D)",
+                                ] {
+                                    ui.strong(h);
+                                }
+                                ui.end_row();
 
-                    let mut clicked_regime = None;
-                    for (idx, sol) in self.doc.regimes.iter().enumerate() {
-                        let is_cur = idx == self.active_regime;
-                        let (cx_tot, k_ld) = total_drag_and_ld(
-                            sol.wind_coeffs[0],
-                            sol.wind_coeffs[1],
-                            sol.cx_friction,
-                            sol.cx_sky,
-                        );
-                        if ui
-                            .selectable_label(is_cur, format!("{}", idx + 1))
-                            .on_hover_text("Click to inspect this flight regime in 3D")
-                            .clicked()
-                        {
-                            clicked_regime = Some(idx);
-                        }
-                        ui.monospace(format!("{:.3}", sol.regime.mach));
-                        ui.monospace(format!("{:+.2}", sol.regime.alpha_deg));
-                        ui.monospace(format!("{:+.2}", sol.regime.beta_deg));
-                        ui.monospace(format!("{:+.5}", sol.body_coeffs[0]));
-                        ui.monospace(format!("{:+.5}", sol.body_coeffs[1]));
-                        ui.monospace(format!("{:+.5}", sol.body_coeffs[2]));
-                        ui.monospace(format!("{:+.5}", sol.body_coeffs[3]));
-                        ui.monospace(format!("{:+.5}", sol.body_coeffs[4]));
-                        ui.monospace(format!("{:+.5}", sol.body_coeffs[5]));
-                        ui.monospace(format!("{:+.5}", sol.wind_coeffs[0]));
-                        ui.monospace(format!("{:+.5}", sol.wind_coeffs[1]));
-                        ui.monospace(format!("{:.5}", sol.cx_friction));
-                        ui.monospace(format!("{:.5}", sol.cx_sky));
-                        ui.monospace(format!("{:.5}", cx_tot));
-                        ui.monospace(format!("{:.5}", sol.cx_ind));
-                        ui.monospace(format!("{:.3}", sol.lambda_eff));
-                        ui.monospace(format!("{:+.2}", k_ld));
-                        ui.end_row();
-                    }
-                    if let Some(new_idx) = clicked_regime {
-                        self.active_regime = new_idx;
-                        self.mark_dirty();
-                    }
-                });
-        });
+                                let mut clicked_regime = None;
+                                for (idx, sol) in self.doc.regimes.iter().enumerate() {
+                                    let is_cur = idx == self.active_regime;
+                                    let (cx_tot, k_ld) = total_drag_and_ld(
+                                        sol.wind_coeffs[0],
+                                        sol.wind_coeffs[1],
+                                        sol.cx_friction,
+                                        sol.cx_sky,
+                                    );
+                                    if ui
+                                        .selectable_label(is_cur, format!("{}", idx + 1))
+                                        .on_hover_text("Click to inspect this flight regime in 3D")
+                                        .clicked()
+                                    {
+                                        clicked_regime = Some(idx);
+                                    }
+                                    ui.monospace(format!("{:.3}", sol.regime.mach));
+                                    ui.monospace(format!("{:+.2}", sol.regime.alpha_deg));
+                                    ui.monospace(format!("{:+.2}", sol.regime.beta_deg));
+                                    ui.monospace(format!("{:+.5}", sol.body_coeffs[0]));
+                                    ui.monospace(format!("{:+.5}", sol.body_coeffs[1]));
+                                    ui.monospace(format!("{:+.5}", sol.body_coeffs[2]));
+                                    ui.monospace(format!("{:+.5}", sol.body_coeffs[3]));
+                                    ui.monospace(format!("{:+.5}", sol.body_coeffs[4]));
+                                    ui.monospace(format!("{:+.5}", sol.body_coeffs[5]));
+                                    ui.monospace(format!("{:+.5}", sol.wind_coeffs[0]));
+                                    ui.monospace(format!("{:+.5}", sol.wind_coeffs[1]));
+                                    ui.monospace(format!("{:.5}", sol.cx_friction));
+                                    ui.monospace(format!("{:.5}", sol.cx_sky));
+                                    ui.monospace(format!("{:.5}", cx_tot));
+                                    ui.monospace(format!("{:.5}", sol.cx_ind));
+                                    ui.monospace(format!("{:.3}", sol.lambda_eff));
+                                    ui.monospace(format!("{:+.2}", k_ld));
+                                    ui.end_row();
+                                }
+                                if let Some(new_idx) = clicked_regime {
+                                    self.active_regime = new_idx;
+                                    self.mark_dirty();
+                                }
+                            });
+                    });
+            }
+            ResultsTableMode::StripLoadsNbl => {
+                let active_idx = self
+                    .active_regime
+                    .min(self.doc.regimes.len().saturating_sub(1));
+                let sol = &self.doc.regimes[active_idx];
+                if sol.strip_aero.is_empty() {
+                    ui.colored_label(
+                        Color32::from_rgb(200, 185, 130),
+                        "No NBL strip tables present in this regime (solve from an .in model or load a full .ou report).",
+                    );
+                    return;
+                }
+                let mut clicked_strip = None;
+                let selected_strip = self.selected_strip;
+                egui::ScrollArea::both()
+                    .id_salt("kse_strip_nbl_table_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Grid::new("kse_strip_nbl_table_grid")
+                            .striped(true)
+                            .spacing([10.0, 4.0])
+                            .show(ui, |ui| {
+                                for h in [
+                                    "NBL", "KGSS", "CHORD", "AREA", "XB", "YB", "ZB", "X", "Y",
+                                    "Z", "CN", "CX", "CY", "CZ", "MX_cg", "MY_cg", "MZ_cg",
+                                    "MX_loc", "MY_loc", "MZ_loc", "GVOR",
+                                ] {
+                                    ui.strong(h);
+                                }
+                                ui.end_row();
+
+                                for (idx, sa) in sol.strip_aero.iter().enumerate() {
+                                    let is_cur = idx == selected_strip;
+                                    if ui
+                                        .selectable_label(is_cur, format!("{}", sa.strip_id))
+                                        .on_hover_text(
+                                            "Click to select this strip for chordwise -Cp(x/c) inspection",
+                                        )
+                                        .clicked()
+                                    {
+                                        clicked_strip = Some(idx);
+                                    }
+                                    ui.monospace(format!("{}", sa.kgss));
+                                    ui.monospace(format!("{:.4}", sa.chord));
+                                    ui.monospace(format!("{:.5}", sa.area));
+                                    ui.monospace(format!("{:+.4}", sa.ref_pt.x));
+                                    ui.monospace(format!("{:+.4}", sa.ref_pt.y));
+                                    ui.monospace(format!("{:+.4}", sa.ref_pt.z));
+                                    ui.monospace(format!("{:+.5}", sa.force_xyz.x));
+                                    ui.monospace(format!("{:+.5}", sa.force_xyz.y));
+                                    ui.monospace(format!("{:+.5}", sa.force_xyz.z));
+                                    ui.monospace(format!("{:.5}", sa.nbl_cn));
+                                    ui.monospace(format!("{:+.5}", sa.cx));
+                                    ui.monospace(format!("{:+.5}", sa.cy));
+                                    ui.monospace(format!("{:+.5}", sa.cz));
+                                    ui.monospace(format!("{:+.5}", sa.moment_cg.x));
+                                    ui.monospace(format!("{:+.5}", sa.moment_cg.y));
+                                    ui.monospace(format!("{:+.5}", sa.moment_cg.z));
+                                    ui.monospace(format!("{:+.5}", sa.moment_local.x));
+                                    ui.monospace(format!("{:+.5}", sa.moment_local.y));
+                                    ui.monospace(format!("{:+.5}", sa.moment_local.z));
+                                    ui.monospace(format!("{:+.5}", sa.gvor));
+                                    ui.end_row();
+                                }
+                            });
+                    });
+                if let Some(s_idx) = clicked_strip {
+                    self.selected_strip = s_idx;
+                    self.mark_dirty();
+                }
+            }
+        }
     }
 
     fn show_in_editor(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {

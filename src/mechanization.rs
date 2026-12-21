@@ -1207,7 +1207,8 @@ fn build_slotted_flap_element(
             let dx = sec.te.x - sec.le.x;
             let dz = sec.te.z - sec.le.z;
             let len_xz = (dx * dx + dz * dz).sqrt().max(1.0e-6);
-            (0.0, dx / len_xz, dz / len_xz)
+            let local_inc = (sec.le.y - sec.te.y).atan2(len_xz).to_degrees();
+            (local_inc, dx / len_xz, dz / len_xz)
         } else {
             (sec.twist_deg, 1.0, 0.0)
         };
@@ -1417,7 +1418,7 @@ pub fn serialize_input_to_in_str(input: &PansymInput) -> Result<String, String> 
 
     // 2. Reference dimensions row (when chR != 0)
     if ref_mode != 0 {
-        out.push_str("     Sk     Bk     Lk     Xc     Yc     Zc    rvr     dp   xend\n");
+        out.push_str("<Sk   >< Bk  >< Lk  >< Xc  >< Yc  >< Zc  >< rvr >< dp  >< xend>\n");
         let rd = &input.ref_dims;
         push_f7_vec(
             &mut out,
@@ -1479,10 +1480,10 @@ pub fn serialize_input_to_in_str(input: &PansymInput) -> Result<String, String> 
                 0,
             ],
         )?;
-        out.push_str("Airfoil contour (IB=2 TE-lower -> LE -> TE-upper)\n");
-        out.push_str("X/C\n");
+        out.push_str(" NE IT NP IB IK NU IS IM IP\n");
+        out.push_str("< X%  ><     ><     ><     ><     ><     ><     ><     ><     ><     >\n");
         push_f7_vec(&mut out, &format!("Airfoil #{} X/C", af.id), &ser_x)?;
-        out.push_str("Y/C\n");
+        out.push_str("< Y%  ><     ><     ><     ><     ><     ><     ><     ><     ><     >\n");
         push_f7_vec(&mut out, &format!("Airfoil #{} Y/C", af.id), &ser_y)?;
     }
 
@@ -1546,10 +1547,7 @@ pub fn serialize_input_to_in_str(input: &PansymInput) -> Result<String, String> 
 
     for (r_idx, reg) in regimes_slice.into_iter().enumerate() {
         let reg_lbl = format!("Regime #{}", r_idx + 1);
-        out.push_str(&format!(
-            "Regime {}:   Mach    Alf   Beta   Hekr     W1     W2     V8 Reinol\n",
-            r_idx + 1
-        ));
+        out.push_str("<Mach >< Alf ><Beta ><Hekr >< W1  >< W2  >< V8  ><Re   >\n");
         push_f7_vec(
             &mut out,
             &reg_lbl,
@@ -1659,10 +1657,7 @@ fn serialize_wing_card(out: &mut String, w: &WingElement, sign: i32) -> Result<(
     for (idx, sec) in w.sections.iter().enumerate() {
         let s_lbl = format!("{w_lbl} section #{}", idx + 1);
         if ib.abs() == 1 {
-            out.push_str(&format!(
-                "Section {} (NP, Xle, Yle, Zle, Xte, Yte, Zte)\n",
-                idx + 1
-            ));
+            out.push_str("< NP  >< Xle >< Yle >< Zle >< Xte >< Yte >< Zte >\n");
             out.push_str(&format!(
                 "{}    {}{}{}{}{}{}\n",
                 fmt_i3(sec.airfoil_id, &format!("{s_lbl} NP"))?,
@@ -1674,10 +1669,7 @@ fn serialize_wing_card(out: &mut String, w: &WingElement, sign: i32) -> Result<(
                 fmt_f7(sec.te.z, &format!("{s_lbl} Zte"))?,
             ));
         } else {
-            out.push_str(&format!(
-                "Section {} (NP, Xm, Ym, Zm, Ch, Fi)\n",
-                idx + 1
-            ));
+            out.push_str("< NP  >< Xm  >< Ym  >< Zm  ><Ch m >< Fi  >\n");
             out.push_str(&format!(
                 "{}    {}{}{}{}{}\n",
                 fmt_i3(sec.airfoil_id, &format!("{s_lbl} NP"))?,
@@ -1691,26 +1683,26 @@ fn serialize_wing_card(out: &mut String, w: &WingElement, sign: i32) -> Result<(
     }
 
     if (1..=100).contains(&w.nu_raw) {
-        out.push_str("Explicit chordwise stations X/C\n");
+        out.push_str("<nX%  ><     ><     ><     ><     ><     ><     ><     ><     ><     >\n");
         let mut st = w.chord_stations.clone();
         st.resize(w.nu_raw as usize, 1.0);
         push_f7_vec(out, &format!("{w_lbl} chord_stations"), &st)?;
     }
     if let Some(sc) = w.scale {
-        out.push_str("Scale XM YM ZM\n");
+        out.push_str("< XM  >< YM  >< ZM  >\n");
         push_f7_vec(out, &format!("{w_lbl} scale"), &[sc.x, sc.y, sc.z])?;
     }
     if let Some(ref tf) = w.transform {
         push_rigid_transform(
             out,
-            "    XmD    YmD    ZmD    XmR    YmR    ZmR    FIx    FIy    FIz",
+            "< XmD >< YmD >< ZmD >< XmR >< YmR >< ZmR >< FIx >< FIy >< FIz >",
             &format!("{w_lbl} transform"),
             tf,
         )?;
     }
     if let Some(ref sf) = w.span_fractions {
         if !sf.is_empty() {
-            out.push_str("Spanwise fractions Z%\n");
+            out.push_str("<nZ%  ><     ><     ><     ><     ><     ><     ><     ><     ><     >\n");
             push_f7_vec(out, &format!("{w_lbl} span_fractions"), sf)?;
         }
     }

@@ -1106,7 +1106,10 @@ pub fn parse_geo_str(text: &str, path: &Path) -> Result<StudioDocument, String> 
                 panel_count,
                 strip_area,
                 chord: 1.0,
+                le_mid: panels[panel_start].centroid,
                 te_mid: panels[panel_start].centroid,
+                nbl_ref_pt: panels[panel_start].centroid,
+                local_moment_origin: panels[panel_start].centroid,
                 span_width: 1.0,
                 is_mirrored: false,
                 fin: 0,
@@ -1168,6 +1171,8 @@ pub fn parse_geo_str(text: &str, path: &Path) -> Result<StudioDocument, String> 
             probe_results: Vec::new(),
             streamline_results: Vec::new(),
             pel_wake_text: None,
+            inviscid_pass: None,
+            viscous_history: Vec::new(),
         }]
     } else {
         Vec::new()
@@ -1317,7 +1322,10 @@ pub fn parse_3do_str(text: &str, path: &Path) -> Result<StudioDocument, String> 
             panel_count: panels.len(),
             strip_area,
             chord: 1.0,
+            le_mid: panels[0].centroid,
             te_mid: panels[0].centroid,
+            nbl_ref_pt: panels[0].centroid,
+            local_moment_origin: panels[0].centroid,
             span_width: 1.0,
             is_mirrored: false,
             fin: 0,
@@ -1489,6 +1497,9 @@ impl OuCoeffSnapshot {
 
 #[derive(Debug, Clone, Copy)]
 struct NblTable1Row {
+    x: f64,
+    y: f64,
+    z: f64,
     mx: f64,
     my: f64,
     mz: f64,
@@ -1750,6 +1761,9 @@ pub fn parse_legacy_ou_str(text: &str) -> Result<Vec<RegimeSolution>, String> {
                             nbl_table1.insert(
                                 nbl,
                                 NblTable1Row {
+                                    x: vals[1],
+                                    y: vals[2],
+                                    z: vals[3],
                                     mx: vals[4],
                                     my: vals[5],
                                     mz: vals[6],
@@ -1933,19 +1947,45 @@ pub fn parse_legacy_ou_str(text: &str) -> Result<Vec<RegimeSolution>, String> {
                             ind_x = ix;
                             ind_y = iy;
                         }
+                        let force_xyz = r1
+                            .map(|r| Vec3::new(r.x, r.y, r.z))
+                            .unwrap_or_default();
+                        let moment_cg = r1
+                            .map(|r| Vec3::new(r.mx, r.my, r.mz))
+                            .unwrap_or_default();
+                        let moment_local = r2
+                            .map(|r| Vec3::new(r.mx, r.my, r.mz))
+                            .unwrap_or(moment_cg);
+                        let cx_v = r1.map(|r| r.cx).unwrap_or(0.0);
+                        let cy_v = r1.map(|r| r.cy).unwrap_or(0.0);
+                        let cz_v = r1.map(|r| r.cz).unwrap_or(0.0);
+                        let area_v = r2.map(|r| r.area).unwrap_or(0.0);
+                        let nbl_cn_v = r2.map(|r| r.cn).unwrap_or_else(|| force_xyz.norm());
+                        let cn_dimless = if r1.is_some() {
+                            (cx_v * cx_v + cy_v * cy_v + cz_v * cz_v).sqrt()
+                        } else if area_v > 1.0e-12 {
+                            nbl_cn_v / area_v
+                        } else {
+                            nbl_cn_v
+                        };
                         strip_aero.push(StripAero {
                             strip_id: nbl_id,
                             kgss,
-                            area: r2.map(|r| r.area).unwrap_or(0.0),
+                            area: area_v,
                             chord: r2.map(|r| r.chord).unwrap_or(0.0),
                             te_mid,
-                            cx: r1.map(|r| r.cx).unwrap_or(0.0),
-                            cy: r1.map(|r| r.cy).unwrap_or(0.0),
-                            cz: r1.map(|r| r.cz).unwrap_or(0.0),
-                            mx: r1.map(|r| r.mx).or_else(|| r2.map(|r| r.mx)).unwrap_or(0.0),
-                            my: r1.map(|r| r.my).or_else(|| r2.map(|r| r.my)).unwrap_or(0.0),
-                            mz: r1.map(|r| r.mz).or_else(|| r2.map(|r| r.mz)).unwrap_or(0.0),
-                            cn: r2.map(|r| r.cn).unwrap_or(0.0),
+                            ref_pt: te_mid,
+                            force_xyz,
+                            moment_cg,
+                            moment_local,
+                            cx: cx_v,
+                            cy: cy_v,
+                            cz: cz_v,
+                            mx: moment_cg.x,
+                            my: moment_cg.y,
+                            mz: moment_cg.z,
+                            cn: cn_dimless,
+                            nbl_cn: nbl_cn_v,
                             gvor,
                             ind_x,
                             ind_y,
@@ -1989,6 +2029,8 @@ pub fn parse_legacy_ou_str(text: &str) -> Result<Vec<RegimeSolution>, String> {
                     probe_results: probes,
                     streamline_results,
                     pel_wake_text: None,
+                    inviscid_pass: None,
+                    viscous_history: Vec::new(),
                 };
                 raw_passes.push((sol, blocks));
             }
@@ -2104,6 +2146,7 @@ fn synthesize_mesh_from_ou(_reg0: &RegimeSolution) -> (AircraftMesh, Vec<Element
             .last()
             .map(|p| p.0)
             .unwrap_or_else(|| Vec3::new(0.0, 0.0, s_idx as f64 * 0.2));
+        let le_mid = blk.pts.first().map(|p| p.0).unwrap_or(te_mid);
         let elem_id = if blk.kgss == 3 { 2 } else { 1 };
         strips.push(Strip {
             id: blk.id,
@@ -2119,7 +2162,10 @@ fn synthesize_mesh_from_ou(_reg0: &RegimeSolution) -> (AircraftMesh, Vec<Element
             panel_count,
             strip_area: blk.area,
             chord: 1.0,
+            le_mid,
             te_mid,
+            nbl_ref_pt: te_mid,
+            local_moment_origin: le_mid,
             span_width: 2.0 * dz,
             is_mirrored: false,
             fin: 0,
@@ -2341,11 +2387,51 @@ Viscous Multi-Pass Test
         assert!((r.cx_sky - 0.38030e-2).abs() < 1e-8);
         assert_eq!(r.strip_aero.len(), 1);
         assert!((r.strip_aero[0].cy - (-0.1934)).abs() < 1e-6);
-        assert!((r.strip_aero[0].cn - 0.08705).abs() < 1e-6);
+        assert!((r.strip_aero[0].nbl_cn - 0.08705).abs() < 1e-6);
+        assert!((r.strip_aero[0].cn - 0.19365).abs() < 1e-3);
         assert!((r.strip_aero[0].mz - (-0.01216)).abs() < 1e-6);
         assert!((r.strip_aero[0].chord - 1.0).abs() < 1e-6);
         assert!((r.strip_aero[0].area - 0.45).abs() < 1e-6);
         assert!((r.strip_aero[0].te_mid.z - 0.225).abs() < 1e-6);
+        assert!((r.strip_aero[0].ref_pt.z - 0.225).abs() < 1e-6);
+    }
+
+    #[test]
+    fn native_ou_export_round_trips_nbl_tables_and_viscous_passes() {
+        use pansym98::output::report::format_ou_report;
+        use pansym98::solver::{solve_all_regimes_with_options, SolveOptions};
+
+        let mut doc = StudioDocument::from_in_str(crate::app::DEFAULT_DEMO_DECK, None)
+            .expect("parse demo deck");
+        let inp = doc.parsed_input.clone().expect("parsed input");
+        doc.regimes = solve_all_regimes_with_options(&inp, &doc.mesh, SolveOptions::default())
+            .expect("solve demo");
+        let ou_text = format_ou_report(&inp, &doc.mesh, &doc.regimes);
+
+        assert!(ou_text.contains("NBLOCK    NBLKS    NBLKL    KGSS    KGSL"));
+        assert!(ou_text.contains("re{enie"));
+        assert!(ou_text.contains("NBL     X"));
+        assert!(ou_text.contains("CHORD       AREA      XB"));
+        assert!(ou_text.contains("SUMMARNYE HARAKTERISTIKI"));
+        assert!(ou_text.contains("WQZKIJ ZAHOD NOMER"));
+
+        let parsed = parse_legacy_ou_str(&ou_text).expect("round-trip parse .ou");
+        assert_eq!(parsed.len(), doc.regimes.len());
+        let orig0 = &doc.regimes[3];
+        let back0 = &parsed[3];
+        assert_eq!(back0.strip_aero.len(), orig0.strip_aero.len());
+        assert!(!back0.strip_aero.is_empty());
+        for (a, b) in orig0.strip_aero.iter().zip(back0.strip_aero.iter()) {
+            assert_eq!(a.strip_id, b.strip_id);
+            assert_eq!(a.kgss, b.kgss);
+            assert!((a.chord - b.chord).abs() < 1e-3);
+            assert!((a.area - b.area).abs() < 1e-3);
+            assert!((a.cy - b.cy).abs() < 2e-3);
+            assert!((a.nbl_cn - b.nbl_cn).abs() < 2e-3);
+            assert!((a.force_xyz.y - b.force_xyz.y).abs() < 2e-3);
+            assert!((a.moment_local.z - b.moment_local.z).abs() < 2e-3);
+            assert!((a.ref_pt.z - b.ref_pt.z).abs() < 1e-3);
+        }
     }
 
     #[test]

@@ -22,16 +22,20 @@ pub enum PolarChartKind {
     DragPolar,
     LiftToDragAlpha,
     SideslipDerivatives,
+    MachSweep,
+    GroundEffectSweep,
 }
 
 impl PolarChartKind {
-    pub const ALL: [PolarChartKind; 6] = [
+    pub const ALL: [PolarChartKind; 8] = [
         PolarChartKind::LiftAlpha,
         PolarChartKind::DragPolar,
         PolarChartKind::MomentAlpha,
         PolarChartKind::LiftToDragAlpha,
         PolarChartKind::DragAlpha,
         PolarChartKind::SideslipDerivatives,
+        PolarChartKind::MachSweep,
+        PolarChartKind::GroundEffectSweep,
     ];
 
     pub fn label(self) -> &'static str {
@@ -42,6 +46,8 @@ impl PolarChartKind {
             PolarChartKind::LiftToDragAlpha => "K(α) — Lift / Drag Ratio",
             PolarChartKind::DragAlpha => "CX(α) — Drag Breakdown",
             PolarChartKind::SideslipDerivatives => "CZ, MX, MY(β) — Sideslip",
+            PolarChartKind::MachSweep => "CY, CX, MZ(M) — Mach Sweep",
+            PolarChartKind::GroundEffectSweep => "CY, CX, MZ(H) — Ground Effect",
         }
     }
 
@@ -53,6 +59,8 @@ impl PolarChartKind {
             PolarChartKind::LiftToDragAlpha => "polar_ld_alpha",
             PolarChartKind::DragAlpha => "polar_cx_breakdown",
             PolarChartKind::SideslipDerivatives => "polar_sideslip",
+            PolarChartKind::MachSweep => "polar_mach_sweep",
+            PolarChartKind::GroundEffectSweep => "polar_ground_effect",
         }
     }
 }
@@ -122,6 +130,13 @@ pub enum ResultsViewMode {
     Split,
 }
 
+/// Active data table inside `Results -> Table / Split`: global flight polars or per-strip NBL loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResultsTableMode {
+    GlobalPolar,
+    StripLoadsNbl,
+}
+
 /// Persistent UI state for the 2D plots, polar table & multi-run comparison workspace.
 #[derive(Debug, Clone)]
 pub struct PlotsState {
@@ -130,6 +145,8 @@ pub struct PlotsState {
     pub pinned_runs: Vec<PinnedRun>,
     pub pin_name_input: String,
     pub view_mode: ResultsViewMode,
+    pub table_mode: ResultsTableMode,
+    pub plot_reset_nonce: u64,
     pub pending_chart_png: Option<PendingChartPng>,
 }
 
@@ -141,6 +158,8 @@ impl Default for PlotsState {
             pinned_runs: Vec::new(),
             pin_name_input: String::new(),
             view_mode: ResultsViewMode::Plots,
+            table_mode: ResultsTableMode::GlobalPolar,
+            plot_reset_nonce: 0,
             pending_chart_png: None,
         }
     }
@@ -201,6 +220,51 @@ impl PlotsState {
         });
         self.pin_name_input.clear();
         true
+    }
+
+    /// Automatically pick a polar chart whose X-axis actually varies across the solved regimes
+    /// so sideslip (`Beta`), Mach, and ground-effect (`H_ekr`) sweeps are immediately plotted
+    /// on their active sweep axis instead of collapsing to a single vertical point on `CY(α)`.
+    pub fn auto_select_polar_kind(&mut self, regimes: &[RegimeSolution]) {
+        if regimes.is_empty() {
+            return;
+        }
+        let span = |f: fn(&RegimeSolution) -> f64| -> f64 {
+            let mut mn = f64::INFINITY;
+            let mut mx = f64::NEG_INFINITY;
+            for r in regimes {
+                let v = f(r);
+                if v.is_finite() {
+                    mn = mn.min(v);
+                    mx = mx.max(v);
+                }
+            }
+            if mn.is_finite() && mx.is_finite() {
+                mx - mn
+            } else {
+                0.0
+            }
+        };
+
+        let alpha_varies = span(|r| r.regime.alpha_deg) > 1.0e-3;
+        let beta_varies = span(|r| r.regime.beta_deg) > 1.0e-3;
+        let mach_varies = span(|r| r.regime.mach) > 1.0e-4;
+        let height_varies = span(|r| r.regime.ground_height) > 1.0e-4;
+
+        if alpha_varies {
+            if (self.polar_kind == PolarChartKind::SideslipDerivatives && !beta_varies)
+                || (self.polar_kind == PolarChartKind::MachSweep && !mach_varies)
+                || (self.polar_kind == PolarChartKind::GroundEffectSweep && !height_varies)
+            {
+                self.polar_kind = PolarChartKind::LiftAlpha;
+            }
+        } else if beta_varies {
+            self.polar_kind = PolarChartKind::SideslipDerivatives;
+        } else if mach_varies {
+            self.polar_kind = PolarChartKind::MachSweep;
+        } else if height_varies {
+            self.polar_kind = PolarChartKind::GroundEffectSweep;
+        }
     }
 }
 
@@ -266,9 +330,11 @@ pub fn show_plots_comparison_bar(
 }
 
 /// Render side-by-side Polar and Spanwise/Chordwise/3D-Section interactive plots.
+#[allow(clippy::too_many_arguments)]
 pub fn show_plots_panel(
     ui: &mut Ui,
     doc: &StudioDocument,
+    doc_rev: u64,
     active_regime: usize,
     selected_strip: &mut usize,
     state: &mut PlotsState,
@@ -308,6 +374,7 @@ pub fn show_plots_panel(
         show_local_chart_pane(
             ui,
             doc,
+            doc_rev,
             0,
             selected_strip,
             state,
@@ -325,11 +392,12 @@ pub fn show_plots_panel(
         egui::Vec2::new(avail_w, avail_h),
         egui::Layout::left_to_right(egui::Align::Min),
         |ui| {
-            show_polar_chart_pane(ui, doc, active_regime, state, half_w, avail_h);
+            show_polar_chart_pane(ui, doc, doc_rev, active_regime, state, half_w, avail_h);
             ui.separator();
             show_local_chart_pane(
                 ui,
                 doc,
+                doc_rev,
                 active_regime,
                 selected_strip,
                 state,
@@ -346,6 +414,7 @@ pub fn show_plots_panel(
 pub fn show_polar_chart_pane(
     ui: &mut Ui,
     doc: &StudioDocument,
+    doc_rev: u64,
     active_regime: usize,
     state: &mut PlotsState,
     width: f32,
@@ -369,6 +438,13 @@ pub fn show_polar_chart_pane(
                     }
                 });
             if ui
+                .small_button("🔍 Fit")
+                .on_hover_text("Reset 2D chart zoom and auto-fit axes to all plotted curves")
+                .clicked()
+            {
+                state.plot_reset_nonce = state.plot_reset_nonce.wrapping_add(1);
+            }
+            if ui
                 .button("📷 PNG...")
                 .on_hover_text("Export this 2D polar comparison chart as a 1400x860 PNG figure")
                 .clicked()
@@ -384,7 +460,12 @@ pub fn show_polar_chart_pane(
         });
         draw_series_in_egui_plot(
             ui,
-            ("kse_polar_plot", state.polar_kind as usize),
+            (
+                "kse_polar_plot",
+                doc_rev,
+                state.plot_reset_nonce,
+                state.polar_kind as usize,
+            ),
             x_label,
             y_label,
             &series,
@@ -398,6 +479,7 @@ pub fn show_polar_chart_pane(
 pub fn show_local_chart_pane(
     ui: &mut Ui,
     doc: &StudioDocument,
+    doc_rev: u64,
     active_regime: usize,
     selected_strip: &mut usize,
     state: &mut PlotsState,
@@ -447,6 +529,13 @@ pub fn show_local_chart_pane(
             }
 
             if ui
+                .small_button("🔍 Fit")
+                .on_hover_text("Reset 2D chart zoom and auto-fit axes")
+                .clicked()
+            {
+                state.plot_reset_nonce = state.plot_reset_nonce.wrapping_add(1);
+            }
+            if ui
                 .button("📷 PNG...")
                 .on_hover_text("Export this 2D distribution chart as a 1400x860 PNG figure")
                 .clicked()
@@ -474,7 +563,12 @@ pub fn show_local_chart_pane(
         } else {
             draw_series_in_egui_plot(
                 ui,
-                ("kse_local_plot", state.local_kind as usize),
+                (
+                    "kse_local_plot",
+                    doc_rev,
+                    state.plot_reset_nonce,
+                    state.local_kind as usize,
+                ),
                 &x_label,
                 &y_label,
                 &series,
@@ -486,7 +580,7 @@ pub fn show_local_chart_pane(
 
 fn draw_series_in_egui_plot(
     ui: &mut Ui,
-    id: (&'static str, usize),
+    id: (&'static str, u64, u64, usize),
     x_label: &str,
     y_label: &str,
     series: &[ChartSeries2D],
@@ -499,6 +593,9 @@ fn draw_series_in_egui_plot(
         .legend(Legend::default())
         .show(ui, |plot_ui| {
             for s in series {
+                if s.points.is_empty() {
+                    continue;
+                }
                 let col = Color32::from_rgb(s.color_rgb[0], s.color_rgb[1], s.color_rgb[2]);
                 if s.markers_only {
                     plot_ui.points(
@@ -507,6 +604,16 @@ fn draw_series_in_egui_plot(
                             .color(col)
                             .radius(5.5_f32)
                             .shape(MarkerShape::Diamond),
+                    );
+                } else if s.points.len() == 1 {
+                    // Single-point regime series: render a clearly visible circle marker so
+                    // constant-alpha or single-regime decks never appear as an empty blank plot.
+                    plot_ui.points(
+                        Points::new(PlotPoints::from(s.points.clone()))
+                            .name(&s.name)
+                            .color(col)
+                            .radius(5.0_f32)
+                            .shape(MarkerShape::Circle),
                     );
                 } else {
                     let mut line = Line::new(PlotPoints::from(s.points.clone()))
@@ -517,30 +624,64 @@ fn draw_series_in_egui_plot(
                         line = line.style(LineStyle::dashed_dense());
                     }
                     plot_ui.line(line);
+                    if s.points.len() <= 24 {
+                        plot_ui.points(
+                            Points::new(PlotPoints::from(s.points.clone()))
+                                .color(col)
+                                .radius(3.0_f32)
+                                .shape(MarkerShape::Circle),
+                        );
+                    }
                 }
             }
         });
 }
 
-/// Group regimes by `(Mach, Beta, Hekr)` for alpha-sweeps, or `(Mach, Alpha, Hekr)` for beta-sweeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SweepAxis {
+    Alpha,
+    Beta,
+    Mach,
+    GroundHeight,
+}
+
+fn sweep_axis_for_kind(kind: PolarChartKind) -> SweepAxis {
+    match kind {
+        PolarChartKind::SideslipDerivatives => SweepAxis::Beta,
+        PolarChartKind::MachSweep => SweepAxis::Mach,
+        PolarChartKind::GroundEffectSweep => SweepAxis::GroundHeight,
+        _ => SweepAxis::Alpha,
+    }
+}
+
+/// Group regimes by their constant parameters for the selected sweep axis (`Alpha`, `Beta`, `Mach`, or `H_ekr`).
 fn group_polar_series(
     regimes: &[RegimeSolution],
-    by_sideslip: bool,
+    axis: SweepAxis,
 ) -> Vec<(String, Vec<&RegimeSolution>)> {
     let mut map: BTreeMap<(i32, i32, i32), Vec<&RegimeSolution>> = BTreeMap::new();
     for r in regimes {
-        let key = if by_sideslip {
-            (
-                (r.regime.mach * 1000.0).round() as i32,
-                (r.regime.alpha_deg * 100.0).round() as i32,
-                (r.regime.ground_height * 100.0).round() as i32,
-            )
-        } else {
-            (
+        let key = match axis {
+            SweepAxis::Alpha => (
                 (r.regime.mach * 1000.0).round() as i32,
                 (r.regime.beta_deg * 100.0).round() as i32,
                 (r.regime.ground_height * 100.0).round() as i32,
-            )
+            ),
+            SweepAxis::Beta => (
+                (r.regime.mach * 1000.0).round() as i32,
+                (r.regime.alpha_deg * 100.0).round() as i32,
+                (r.regime.ground_height * 100.0).round() as i32,
+            ),
+            SweepAxis::Mach => (
+                (r.regime.alpha_deg * 100.0).round() as i32,
+                (r.regime.beta_deg * 100.0).round() as i32,
+                (r.regime.ground_height * 100.0).round() as i32,
+            ),
+            SweepAxis::GroundHeight => (
+                (r.regime.mach * 1000.0).round() as i32,
+                (r.regime.alpha_deg * 100.0).round() as i32,
+                (r.regime.beta_deg * 100.0).round() as i32,
+            ),
         };
         map.entry(key).or_default().push(r);
     }
@@ -548,32 +689,37 @@ fn group_polar_series(
     let multi = map.len() > 1;
     map.into_values()
         .map(|mut vec_r| {
-            if by_sideslip {
-                vec_r.sort_by(|a, b| {
-                    a.regime
-                        .beta_deg
-                        .partial_cmp(&b.regime.beta_deg)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-            } else {
-                vec_r.sort_by(|a, b| {
-                    a.regime
-                        .alpha_deg
-                        .partial_cmp(&b.regime.alpha_deg)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-            }
+            vec_r.sort_by(|a, b| {
+                let (va, vb) = match axis {
+                    SweepAxis::Alpha => (a.regime.alpha_deg, b.regime.alpha_deg),
+                    SweepAxis::Beta => (a.regime.beta_deg, b.regime.beta_deg),
+                    SweepAxis::Mach => (a.regime.mach, b.regime.mach),
+                    SweepAxis::GroundHeight => (a.regime.ground_height, b.regime.ground_height),
+                };
+                va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal)
+            });
             let label = if !multi {
                 String::new()
             } else if let Some(first) = vec_r.first() {
-                if by_sideslip {
-                    format!("M={:.2}, α={:.1}°", first.regime.mach, first.regime.alpha_deg)
-                } else if first.regime.beta_deg.abs() > 1.0e-3 {
-                    format!("M={:.2}, β={:.1}°", first.regime.mach, first.regime.beta_deg)
-                } else if first.regime.ground_height.abs() > 1.0e-3 {
-                    format!("M={:.2}, H={:.2}", first.regime.mach, first.regime.ground_height)
-                } else {
-                    format!("M={:.2}", first.regime.mach)
+                match axis {
+                    SweepAxis::Beta => {
+                        format!("M={:.2}, α={:.1}°", first.regime.mach, first.regime.alpha_deg)
+                    }
+                    SweepAxis::Mach => {
+                        format!("α={:.1}°, β={:.1}°", first.regime.alpha_deg, first.regime.beta_deg)
+                    }
+                    SweepAxis::GroundHeight => {
+                        format!("M={:.2}, α={:.1}°", first.regime.mach, first.regime.alpha_deg)
+                    }
+                    SweepAxis::Alpha => {
+                        if first.regime.beta_deg.abs() > 1.0e-3 {
+                            format!("M={:.2}, β={:.1}°", first.regime.mach, first.regime.beta_deg)
+                        } else if first.regime.ground_height.abs() > 1.0e-3 {
+                            format!("M={:.2}, H={:.2}", first.regime.mach, first.regime.ground_height)
+                        } else {
+                            format!("M={:.2}", first.regime.mach)
+                        }
+                    }
                 }
             } else {
                 String::new()
@@ -605,15 +751,18 @@ pub fn collect_polar_chart_series(
         PolarChartKind::LiftToDragAlpha => ("Alpha, deg", "K = CYV / CX_total"),
         PolarChartKind::DragAlpha => ("Alpha, deg", "CX"),
         PolarChartKind::SideslipDerivatives => ("Beta, deg", "CZ, MX, MY"),
+        PolarChartKind::MachSweep => ("Mach", "CY, CX_tot, MZ"),
+        PolarChartKind::GroundEffectSweep => ("H_ekr, m", "CY, CX_tot, MZ"),
     };
     let title = format!("{} — {}", doc.title, kind.label());
     let mut out = Vec::new();
     let has_pins = pinned_runs.iter().any(|p| p.visible && !p.regimes.is_empty());
+    let axis = sweep_axis_for_kind(kind);
 
     if !doc.regimes.is_empty() {
         let active_idx = active_regime.min(doc.regimes.len() - 1);
         let cur = &doc.regimes[active_idx];
-        let groups = group_polar_series(&doc.regimes, kind == PolarChartKind::SideslipDerivatives);
+        let groups = group_polar_series(&doc.regimes, axis);
         let prefix = if has_pins { "Current: " } else { "" };
 
         match kind {
@@ -831,13 +980,100 @@ pub fn collect_polar_chart_series(
                     ));
                 }
             }
+            PolarChartKind::MachSweep => {
+                for (gi, (glabel, regs)) in groups.iter().enumerate() {
+                    let cy: Vec<[f64; 2]> = regs
+                        .iter()
+                        .map(|r| [r.regime.mach, r.body_coeffs[1]])
+                        .collect();
+                    let cx: Vec<[f64; 2]> = regs
+                        .iter()
+                        .map(|r| {
+                            let (cxt, _) = total_drag_and_ld(
+                                r.wind_coeffs[0],
+                                r.wind_coeffs[1],
+                                r.cx_friction,
+                                r.cx_sky,
+                            );
+                            [r.regime.mach, cxt]
+                        })
+                        .collect();
+                    let mz: Vec<[f64; 2]> = regs
+                        .iter()
+                        .map(|r| [r.regime.mach, r.body_coeffs[5]])
+                        .collect();
+                    out.push(ChartSeries2D::line(
+                        format!("{prefix}{}", with_suffix("CY(M)", glabel)),
+                        SERIES_PALETTE[gi % SERIES_PALETTE.len()],
+                        cy,
+                    ));
+                    out.push(ChartSeries2D::line(
+                        format!("{prefix}{}", with_suffix("CX_tot(M)", glabel)),
+                        [255, 145, 75],
+                        cx,
+                    ));
+                    out.push(ChartSeries2D::line(
+                        format!("{prefix}{}", with_suffix("MZ(M)", glabel)),
+                        [235, 105, 165],
+                        mz,
+                    ));
+                }
+                out.push(ChartSeries2D::marker(
+                    "Active",
+                    [255, 210, 55],
+                    [cur.regime.mach, cur.body_coeffs[1]],
+                ));
+            }
+            PolarChartKind::GroundEffectSweep => {
+                for (gi, (glabel, regs)) in groups.iter().enumerate() {
+                    let cy: Vec<[f64; 2]> = regs
+                        .iter()
+                        .map(|r| [r.regime.ground_height, r.body_coeffs[1]])
+                        .collect();
+                    let cx: Vec<[f64; 2]> = regs
+                        .iter()
+                        .map(|r| {
+                            let (cxt, _) = total_drag_and_ld(
+                                r.wind_coeffs[0],
+                                r.wind_coeffs[1],
+                                r.cx_friction,
+                                r.cx_sky,
+                            );
+                            [r.regime.ground_height, cxt]
+                        })
+                        .collect();
+                    let mz: Vec<[f64; 2]> = regs
+                        .iter()
+                        .map(|r| [r.regime.ground_height, r.body_coeffs[5]])
+                        .collect();
+                    out.push(ChartSeries2D::line(
+                        format!("{prefix}{}", with_suffix("CY(H)", glabel)),
+                        SERIES_PALETTE[gi % SERIES_PALETTE.len()],
+                        cy,
+                    ));
+                    out.push(ChartSeries2D::line(
+                        format!("{prefix}{}", with_suffix("CX_tot(H)", glabel)),
+                        [255, 145, 75],
+                        cx,
+                    ));
+                    out.push(ChartSeries2D::line(
+                        format!("{prefix}{}", with_suffix("MZ(H)", glabel)),
+                        [235, 105, 165],
+                        mz,
+                    ));
+                }
+                out.push(ChartSeries2D::marker(
+                    "Active",
+                    [255, 210, 55],
+                    [cur.regime.ground_height, cur.body_coeffs[1]],
+                ));
+            }
         }
     }
 
     // Overlay all visible PinnedRun curves using distinct dashed comparison lines
     for pin in pinned_runs.iter().filter(|p| p.visible && !p.regimes.is_empty()) {
-        let pin_groups =
-            group_polar_series(&pin.regimes, kind == PolarChartKind::SideslipDerivatives);
+        let pin_groups = group_polar_series(&pin.regimes, axis);
         for (glabel, regs) in pin_groups {
             let name_prefix = if glabel.is_empty() {
                 pin.name.clone()
@@ -892,6 +1128,14 @@ pub fn collect_polar_chart_series(
                 PolarChartKind::SideslipDerivatives => regs
                     .iter()
                     .map(|r| [r.regime.beta_deg, r.wind_coeffs[3]])
+                    .collect(),
+                PolarChartKind::MachSweep => regs
+                    .iter()
+                    .map(|r| [r.regime.mach, r.body_coeffs[1]])
+                    .collect(),
+                PolarChartKind::GroundEffectSweep => regs
+                    .iter()
+                    .map(|r| [r.regime.ground_height, r.body_coeffs[1]])
                     .collect(),
             };
             out.push(ChartSeries2D::dashed_line(name_prefix, pin.color_rgb, pts));
@@ -1312,6 +1556,8 @@ mod tests {
             probe_results: Vec::new(),
             streamline_results: Vec::new(),
             pel_wake_text: None,
+            inviscid_pass: None,
+            viscous_history: Vec::new(),
         };
         let regs = vec![
             mk(0.20, 4.0, 0.0, 0.0),
@@ -1334,5 +1580,19 @@ mod tests {
         assert!((matched.regime.mach - 0.60).abs() < 1e-6);
         assert!((matched.regime.alpha_deg - 4.5).abs() < 1e-6);
         assert!(matched.regime.beta_deg.abs() < 1e-6);
+
+        // Sweep auto-detection: Beta sweep, Mach sweep, Ground-effect sweep, and single-regime fallback
+        let mut st = PlotsState::default();
+        st.auto_select_polar_kind(&[mk(0.3, 4.0, 0.0, 0.0), mk(0.3, 4.0, 5.0, 0.0)]);
+        assert_eq!(st.polar_kind, PolarChartKind::SideslipDerivatives);
+
+        st.auto_select_polar_kind(&[mk(0.2, 4.0, 0.0, 0.0), mk(0.6, 4.0, 0.0, 0.0)]);
+        assert_eq!(st.polar_kind, PolarChartKind::MachSweep);
+
+        st.auto_select_polar_kind(&[mk(0.2, 4.0, 0.0, -2.0), mk(0.2, 4.0, 0.0, -0.5)]);
+        assert_eq!(st.polar_kind, PolarChartKind::GroundEffectSweep);
+
+        st.auto_select_polar_kind(&[mk(0.2, 0.0, 0.0, 0.0), mk(0.2, 6.0, 0.0, 0.0)]);
+        assert_eq!(st.polar_kind, PolarChartKind::LiftAlpha);
     }
 }

@@ -306,7 +306,7 @@ fn golden_real_falcon_h4000_m030_ou_matches_final_viscous_iteration_and_nbl_tabl
     assert!((s1.cx - 0.2762e-2).abs() < 1e-6);
     assert!((s1.cy - (-0.1897)).abs() < 1e-4);
     assert!((s1.mz - (-0.1254e-1)).abs() < 1e-5);
-    assert!((s1.cn - 0.8539e-1).abs() < 1e-5);
+    assert!((s1.nbl_cn - 0.8539e-1).abs() < 1e-5);
     assert!((s1.chord - 1.000).abs() < 1e-5);
     assert!((s1.area - 0.4500).abs() < 1e-5);
     assert!((s1.te_mid.x - 1.000).abs() < 1e-5);
@@ -316,7 +316,7 @@ fn golden_real_falcon_h4000_m030_ou_matches_final_viscous_iteration_and_nbl_tabl
     let s15 = &r0.strip_aero[14];
     assert_eq!(s15.strip_id, 15);
     assert!((s15.cy - (-0.4236e-1)).abs() < 1e-5);
-    assert!((s15.cn - 0.4907e-2).abs() < 1e-5);
+    assert!((s15.nbl_cn - 0.4907e-2).abs() < 1e-5);
     assert!((s15.area - 0.1125).abs() < 1e-5);
     assert!((s15.te_mid.z - 4.444).abs() < 1e-3);
 }

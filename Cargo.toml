@@ -1,6 +1,6 @@
 [package]
 name = "kse-aero"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.89"
 authors = ["Andrii Tatarenkov <andrii.tatarenkov.26@kse.org.ua>"]
