@@ -27,6 +27,9 @@ use crate::analysis::{
     compute_section_cut, run_mesh_diagnostics, MeshDiagnosticsReport, SectionAxis,
     SectionCutResult, SectionSlicerConfig,
 };
+use crate::atmosphere::{
+    build_streamline_band_for_mesh, IsaFlightCondition, StreamlineRakePreset,
+};
 use crate::camera::{normalize3, sub3, CameraPreset, OrbitCamera};
 use crate::chart_png::export_2d_chart_png;
 use crate::colormap::{parse_visual_cfg_str, ColormapConfig, PaletteKind};
@@ -34,7 +37,11 @@ use crate::dialogs::{
     copy_text_to_clipboard, DialogIntent, DialogOutcome, DialogSelection, FileDialogService,
 };
 use crate::export_excel::{
-    export_polar_csv, export_xlsx, format_polar_tsv, format_strip_loads_tsv, total_drag_and_ld,
+    export_polar_csv, export_xlsx_with_structural, format_polar_tsv, format_strip_loads_tsv,
+    total_drag_and_ld,
+};
+use crate::geometry_studio::{
+    create_parametric_wing_in_str, show_geometry_studio_tab, GeometryStudioState,
 };
 use crate::icon::{BrandTextures, ABOUT_ICON_PT, CARD_ICON_PT, TOOLBAR_ICON_PT};
 use crate::io_legacy::{
@@ -55,6 +62,11 @@ use crate::renderer::mesh_gpu::{
     SceneSettings,
 };
 use crate::showcase_deck::FALCON_SHOWCASE_DECK;
+use crate::stability::reproject_regimes_for_cg_x;
+use crate::structural::{
+    compute_wing_structural_loads, format_structural_loads_tsv, resolve_dynamic_pressure_pa,
+    write_ansys_pressure_csv, write_binary_stl, StructuralLoadConfig,
+};
 
 /// Built-in cambered 3D wing test deck (`NACA 4415`) used by automated unit/integration tests.
 #[doc(hidden)]
@@ -140,40 +152,86 @@ impl SolverModeChoice {
     }
 }
 
-/// Dock tabs in the bottom engineering panel (`7` streamlined tabs).
+/// Dock tabs in the bottom engineering panel (`6` streamlined workflow tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BottomTab {
     Plots,
+    GeometryStudio,
     Mechanization,
     AirfoilStudio,
     RegimesAndPhysics,
-    InEditor,
-    SectionSlicer,
-    SceneAndDiagnostics,
+    SceneAndInDeck,
 }
 
-/// Interactive polar sweep generator settings in `🔧 Regimes & Physics`.
+/// Active sub-view inside the unified `🔬 Scene & .in Deck` bottom dock tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneDeckSubTab {
+    OverlaysAndFilter,
+    MeshDiagnostics,
+    RawInEditor,
+}
+
+/// Independent sweep parameter inside the `🔧 Flight & Physics` multi-axis sweep generator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SweepAxisMode {
+    Alpha,
+    Beta,
+    Mach,
+    GroundHeight,
+}
+
+impl SweepAxisMode {
+    pub const ALL: [SweepAxisMode; 4] = [
+        SweepAxisMode::Alpha,
+        SweepAxisMode::Beta,
+        SweepAxisMode::Mach,
+        SweepAxisMode::GroundHeight,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SweepAxisMode::Alpha => "Alpha (α°)",
+            SweepAxisMode::Beta => "Sideslip (β°)",
+            SweepAxisMode::Mach => "Mach (M)",
+            SweepAxisMode::GroundHeight => "Ground H_ekr (m)",
+        }
+    }
+}
+
+/// Interactive ISA atmosphere, multi-axis sweep generator, and 3D streamline settings in `🔧 Flight & Physics`.
 #[derive(Debug, Clone)]
 pub struct RegimesGuiState {
-    pub alpha_start_deg: f64,
-    pub alpha_end_deg: f64,
-    pub alpha_step_deg: f64,
+    pub sweep_axis: SweepAxisMode,
+    pub sweep_start: f64,
+    pub sweep_end: f64,
+    pub sweep_step: f64,
+    pub sweep_alpha_deg: f64,
     pub sweep_mach: f64,
     pub sweep_beta_deg: f64,
     pub sweep_ground_height: f64,
     pub sweep_re_millions: f64,
+    pub isa_altitude_m: f64,
+    pub isa_use_speed_mps: bool,
+    pub isa_speed_mps: f64,
+    pub streamline_preset: StreamlineRakePreset,
 }
 
 impl Default for RegimesGuiState {
     fn default() -> Self {
         Self {
-            alpha_start_deg: -4.0,
-            alpha_end_deg: 10.0,
-            alpha_step_deg: 2.0,
+            sweep_axis: SweepAxisMode::Alpha,
+            sweep_start: -4.0,
+            sweep_end: 10.0,
+            sweep_step: 2.0,
+            sweep_alpha_deg: 4.0,
             sweep_mach: 0.25,
             sweep_beta_deg: 0.0,
             sweep_ground_height: 0.0,
             sweep_re_millions: 3.5,
+            isa_altitude_m: 0.0,
+            isa_use_speed_mps: false,
+            isa_speed_mps: 85.0,
+            streamline_preset: StreamlineRakePreset::WingtipVortex,
         }
     }
 }
@@ -188,11 +246,10 @@ pub struct SolverJobResult {
     pub elapsed_ms: u128,
 }
 
-/// Automated live-GUI OpenGL self-test configuration (`--self-test-gui`).
+/// Automated live-GUI OpenGL self-test & showcase launch configuration (`--self-test-gui` / `--demo`).
 #[derive(Debug, Clone)]
 pub struct GuiSelfTestConfig {
     pub screenshot_png: PathBuf,
-    pub screenshot_bmp: PathBuf,
     pub frames_after_ready: u32,
     /// Capture the entire composited `eframe` window (`3D + egui menus/modals`) via `ViewportCommand::Screenshot`.
     pub full_window_capture: bool,
@@ -200,6 +257,8 @@ pub struct GuiSelfTestConfig {
     pub initial_tab: Option<BottomTab>,
     /// Optional modal dialog to open for visual verification (`"shortcuts"`, `"border"`, `"about"`, `"userview"`).
     pub initial_modal: Option<String>,
+    /// Launch the unified Falcon 3D Winglet UAV flagship showcase immediately on startup.
+    pub start_demo: bool,
 }
 
 /// Top-level `eframe::App` state for **KSE Aero**.
@@ -247,7 +306,10 @@ pub struct KseAeroApp {
     pending_capture: Option<FrameCaptureRequest>,
 
     pub airfoil_studio: AirfoilStudioState,
+    pub geometry_studio: GeometryStudioState,
     pub regimes_gui: RegimesGuiState,
+    pub structural_cfg: StructuralLoadConfig,
+    pub scene_sub_tab: SceneDeckSubTab,
 
     pub show_user_view_window: bool,
     user_view_angles_deg: [f32; 3],
@@ -284,6 +346,9 @@ impl KseAeroApp {
         let mut app = Self::build_core(&cc.egui_ctx, gl_renderer, initial_file, true);
         app.self_test = self_test;
         if let Some(cfg) = app.self_test.clone() {
+            if cfg.start_demo && app.doc.is_empty() {
+                app.load_falcon_showcase(&cc.egui_ctx);
+            }
             if !app.doc.is_empty() {
                 app.colormap.show_isolines = true;
                 app.diagnostics_show_markers = false;
@@ -303,6 +368,9 @@ impl KseAeroApp {
                     app.show_user_view_window = true;
                 }
                 _ => {}
+            }
+            if cfg.frames_after_ready == 0 {
+                app.self_test = None;
             }
         }
         app
@@ -371,11 +439,10 @@ impl KseAeroApp {
         let initial_strip = select_default_wing_strip(&doc.mesh.strips);
         let initial_parsed = doc.parsed_input.clone();
         let mut mech_config = ControlSurfaceConfig::default();
-        if let Some(ref inp) = initial_parsed {
-            if let Some(main_id) = default_main_wing_id(&list_mechanizable_wings(inp)) {
+        if let Some(ref inp) = initial_parsed
+            && let Some(main_id) = default_main_wing_id(&list_mechanizable_wings(inp)) {
                 mech_config.target_wing_id = main_id;
             }
-        }
         let mut app = Self {
             gl_renderer,
             dialogs,
@@ -414,7 +481,10 @@ impl KseAeroApp {
             pending_chart_png: None,
             pending_capture: None,
             airfoil_studio: AirfoilStudioState::default(),
+            geometry_studio: GeometryStudioState::default(),
             regimes_gui: RegimesGuiState::default(),
+            structural_cfg: StructuralLoadConfig::default(),
+            scene_sub_tab: SceneDeckSubTab::OverlaysAndFilter,
             show_user_view_window: false,
             user_view_angles_deg: [0.0, -134.1, 20.1],
             show_border_window: false,
@@ -554,33 +624,123 @@ impl KseAeroApp {
         }
     }
 
-    /// Load the flagship 5-element **Falcon 3D Winglet UAV** showcase with full 3D visual diagnostics.
+    /// Create a fresh parametric 3D cambered wing model from scratch and open `📐 3D Geometry`.
+    pub fn new_parametric_wing(&mut self, ctx: &egui::Context) {
+        match create_parametric_wing_in_str() {
+            Ok(deck) => {
+                self.document_revision = self.document_revision.wrapping_add(1);
+                self.doc.source = DocumentSource::InputDeck(None);
+                self.editor_buffer = deck;
+                if self.apply_editor_preview() {
+                    self.geometry_studio.selected_wing_id = 1;
+                    self.scene_settings.smooth_shading = true;
+                    self.scene_settings.lighting = true;
+                    self.scene_settings.show_wake = true;
+                    self.show_bottom_panel = true;
+                    self.bottom_tab = BottomTab::GeometryStudio;
+                    self.fit_camera_to_scene();
+                    self.mark_dirty();
+                    self.start_background_solve(ctx.clone());
+                    self.status_msg =
+                        "Created new parametric 3D wing — edit planform, add winglets, or deflect flaps live."
+                            .into();
+                }
+            }
+            Err(e) => self.error_banner = Some(e),
+        }
+    }
+
+    /// Shift longitudinal CG `Xc` analytically across all solved regimes in `<0.1 ms` without
+    /// re-running the aerodynamic matrix solver, keeping `parsed_input` and `.in` text in sync.
+    pub fn apply_live_cg_x_shift(&mut self, delta_xc: f64) {
+        if delta_xc.abs() < 1.0e-9 {
+            return;
+        }
+        reproject_regimes_for_cg_x(&mut self.doc.regimes, &self.doc.mesh.ref_dims, delta_xc);
+        self.doc.mesh.ref_dims.cg.x += delta_xc;
+        if let Some(ref mut inp) = self.doc.parsed_input {
+            inp.ref_dims.cg.x = self.doc.mesh.ref_dims.cg.x;
+            if let Ok(ser) = serialize_input_to_in_str(inp) {
+                self.editor_buffer = ser.clone();
+                self.doc.in_text = ser;
+            }
+            if let Some(ref mut wb) = self.mech_working_base {
+                wb.ref_dims.cg.x = inp.ref_dims.cg.x;
+            }
+            if matches!(self.doc.source, DocumentSource::InputDeck(Some(_))) {
+                self.modified_from_disk_source = true;
+            }
+        }
+        self.status_msg = format!(
+            "Live CG shift: Xc = {:.3} m (moments & static margin updated analytically without re-solving).",
+            self.doc.mesh.ref_dims.cg.x
+        );
+        self.mark_dirty();
+    }
+
+    /// Load the unified flagship **Falcon 3D Winglet UAV** showcase demonstrating all signature
+    /// capabilities simultaneously: 5-element aircraft (sculpted fuselage with `ICO` cutout +
+    /// supercritical wing + blended canted winglet + tail + fin), carved `+14 deg` single-slotted
+    /// takeoff flaps (with clean baseline preserved for 1-click Reset), 18 GPU `Cp` isolines,
+    /// dual-element 3D cutting-plane pressure hedgehog, vortex wake, 3D wingtip streamlines (`lnT`),
+    /// and 8-regime polar + live stability readout.
     pub fn load_falcon_showcase(&mut self, ctx: &egui::Context) {
+        self.document_revision = self.document_revision.wrapping_add(1);
+        self.doc.source = DocumentSource::InputDeck(None);
         self.editor_buffer = FALCON_SHOWCASE_DECK.to_string();
         if self.apply_editor_preview() {
+            // Deploy inboard single-slotted takeoff flaps (+20 deg, symmetric suM=1) while keeping
+            // the clean 5-element Falcon Winglet UAV in `mech_original_input` for 1-click reset.
+            if let Some(ref base) = self.mech_working_base
+                && let Some(main_id) = default_main_wing_id(&list_mechanizable_wings(base)) {
+                    self.mech_config = ControlSurfaceConfig {
+                        target_wing_id: main_id,
+                        kind: ControlDeviceKind::SingleSlottedFlap,
+                        span_start_pct: 14.0,
+                        span_end_pct: 55.0,
+                        chord_pct: 26.0,
+                        deflection_deg: 14.0,
+                        slot_gap_pct: 2.8,
+                        slot_overlap_pct: 0.5,
+                    };
+                    let _ = self.preview_mechanization_live();
+                }
+
+            // Attach 7-streamline 3D wingtip-vortex streamline rake (`lnT = 1`) for visual flow ribbons
+            if let Some(mut inp) = self.doc.parsed_input.clone() {
+                let rake = build_streamline_band_for_mesh(
+                    &self.doc.mesh,
+                    StreamlineRakePreset::WingtipVortex,
+                );
+                inp.config.streamline_flag = 1;
+                for reg in &mut inp.regimes {
+                    reg.streamline_bands = vec![rake.clone()];
+                }
+                if let Ok(ser) = serialize_input_to_in_str(&inp) {
+                    self.editor_buffer = ser.clone();
+                    self.doc.in_text = ser;
+                }
+                self.doc.parsed_input = Some(inp);
+            }
+
             self.scene_settings.smooth_shading = true;
             self.scene_settings.lighting = true;
             self.scene_settings.show_wake = true;
+            self.scene_settings.show_streamlines = true;
             self.colormap.show_isolines = true;
             self.colormap.isoline_count = 18;
             self.section_slicer.enabled = true;
             self.section_slicer.axis = SectionAxis::SpanZ;
-            self.section_slicer.coordinate = 0.72;
+            // Slice directly through the inboard main-wing + slotted-flap bay to reveal both loops!
+            self.section_slicer.coordinate = 0.52;
             self.section_slicer.show_normal_graph = true;
+            self.plots_state.local_kind = LocalChartKind::SectionCut3D;
+            self.plots_state.view_mode = ResultsViewMode::Plots;
             self.show_bottom_panel = true;
             self.bottom_tab = BottomTab::Plots;
             self.fit_camera_to_scene();
             self.mark_dirty();
             self.start_background_solve(ctx.clone());
-        }
-    }
-
-    /// Load the flagship **Falcon 3D Winglet UAV** with stacked Single-Slotted Flaps (`+28 deg`)
-    /// and Differential Ailerons (`+20 / -20 deg`) + Clean Baseline Wireframe Ghost.
-    pub fn load_falcon_high_lift_showcase(&mut self, ctx: &egui::Context) {
-        self.editor_buffer = FALCON_SHOWCASE_DECK.to_string();
-        if self.apply_editor_preview() {
-            self.apply_demo_mechanization_showcase(ctx);
         }
     }
 
@@ -729,7 +889,8 @@ impl KseAeroApp {
                     Ok(name) => {
                         self.error_banner = None;
                         self.status_msg = format!("Added overlay geometry: {name}");
-                        self.bottom_tab = BottomTab::SceneAndDiagnostics;
+                        self.scene_sub_tab = SceneDeckSubTab::OverlaysAndFilter;
+                        self.bottom_tab = BottomTab::SceneAndInDeck;
                         self.show_bottom_panel = true;
                         self.mark_dirty();
                     }
@@ -845,7 +1006,12 @@ impl KseAeroApp {
                     }
                 }
                 DialogIntent::ExportXlsx => {
-                    match export_xlsx(&self.doc, self.active_regime, &path) {
+                    match export_xlsx_with_structural(
+                        &self.doc,
+                        self.active_regime,
+                        &self.structural_cfg,
+                        &path,
+                    ) {
                         Ok(()) => {
                             self.status_msg =
                                 format!("Exported Excel workbook: {}", path.display());
@@ -912,6 +1078,41 @@ impl KseAeroApp {
                         Err(e) => self.error_banner = Some(e.to_string()),
                     }
                 }
+                DialogIntent::ExportStl => {
+                    match write_binary_stl(&path, &self.doc, &self.scene_settings) {
+                        Ok(n_tris) => {
+                            self.status_msg = format!(
+                                "Exported binary CAD .stl ({n_tris} triangles): {}",
+                                path.display()
+                            );
+                            self.error_banner = None;
+                        }
+                        Err(e) => self.error_banner = Some(e),
+                    }
+                }
+                DialogIntent::ExportAnsysCsv => {
+                    let q_pa = resolve_dynamic_pressure_pa(
+                        &self.doc,
+                        self.active_regime,
+                        &self.structural_cfg,
+                    );
+                    match write_ansys_pressure_csv(
+                        &path,
+                        &self.doc,
+                        self.active_regime,
+                        q_pa,
+                        &self.scene_settings,
+                    ) {
+                        Ok(n_rows) => {
+                            self.status_msg = format!(
+                                "Exported ANSYS pressure CSV ({n_rows} panels, q={q_pa:.1} Pa): {}",
+                                path.display()
+                            );
+                            self.error_banner = None;
+                        }
+                        Err(e) => self.error_banner = Some(e),
+                    }
+                }
                 DialogIntent::ExportPel => {
                     if let Some(pel) = self
                         .doc
@@ -931,10 +1132,6 @@ impl KseAeroApp {
                 }
                 DialogIntent::SaveScreenshotPng => {
                     self.pending_capture = Some(FrameCaptureRequest::SavePng(path));
-                    ctx.request_repaint();
-                }
-                DialogIntent::SaveScreenshotBmp => {
-                    self.pending_capture = Some(FrameCaptureRequest::SaveBmp(path));
                     ctx.request_repaint();
                 }
             },
@@ -1046,11 +1243,9 @@ impl KseAeroApp {
                 if self.mech_committed_devices.is_empty()
                     && self.doc.parsed_input.as_ref().map(|p| p.elements.len())
                         == self.mech_original_input.as_ref().map(|p| p.elements.len())
-                {
-                    if let Some(sol) = regs.get(default_idx.min(count.saturating_sub(1))) {
+                    && let Some(sol) = regs.get(default_idx.min(count.saturating_sub(1))) {
                         self.mech_clean_cruise_cy = Some(sol.wind_coeffs[1]);
                     }
-                }
                 self.doc.regimes = regs;
                 self.solved_revision = Some(self.input_revision);
                 self.active_regime = default_idx.min(count.saturating_sub(1));
@@ -1093,8 +1288,8 @@ impl KseAeroApp {
         let Some(ref gl_arc) = self.gl_renderer else {
             return;
         };
-        if let Ok(mut guard) = gl_arc.lock() {
-            if let Some(res) = guard.last_capture_result.take() {
+        if let Ok(mut guard) = gl_arc.lock()
+            && let Some(res) = guard.last_capture_result.take() {
                 match res {
                     Ok(msg) => {
                         self.status_msg = msg;
@@ -1105,7 +1300,6 @@ impl KseAeroApp {
                     }
                 }
             }
-        }
     }
 
     fn default_stem(&self) -> String {
@@ -1329,9 +1523,6 @@ impl eframe::App for KseAeroApp {
                         self.pending_capture =
                             Some(FrameCaptureRequest::SavePng(cfg.screenshot_png.clone()));
                     }
-                } else if self.self_test_ready_frames == 4 && !cfg.full_window_capture {
-                    self.pending_capture =
-                        Some(FrameCaptureRequest::SaveBmp(cfg.screenshot_bmp.clone()));
                 } else if self.self_test_ready_frames >= cfg.frames_after_ready.max(6) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -1340,11 +1531,10 @@ impl eframe::App for KseAeroApp {
     }
 
     fn on_exit(&mut self, gl: Option<&glow::Context>) {
-        if let (Some(gl), Some(renderer)) = (gl, &self.gl_renderer) {
-            if let Ok(guard) = renderer.lock() {
+        if let (Some(gl), Some(renderer)) = (gl, &self.gl_renderer)
+            && let Ok(guard) = renderer.lock() {
                 guard.destroy(gl);
             }
-        }
     }
 }
 
@@ -1361,10 +1551,14 @@ impl KseAeroApp {
 
                     // 1. File
                     ui.menu_button("File", |ui| {
+                        if ui.button("➕ New Parametric 3D Wing").clicked() {
+                            ui.close_menu();
+                            self.new_parametric_wing(ctx);
+                        }
                         if ui
                             .add_enabled(
                                 has_model,
-                                egui::Button::new("📄 New / Close Model (Ctrl+W)"),
+                                egui::Button::new("📄 Close Model (Ctrl+W)"),
                             )
                             .clicked()
                         {
@@ -1456,19 +1650,16 @@ impl KseAeroApp {
                         }
 
                         ui.separator();
-                        ui.menu_button("✨ Demo Models", |ui| {
-                            if ui.button("✨ Falcon 3D UAV").clicked() {
-                                ui.close_menu();
-                                self.load_falcon_showcase(ctx);
-                            }
-                            if ui
-                                .button("✈ High-Lift Showcase (Flaps + Ailerons)")
-                                .clicked()
-                            {
-                                ui.close_menu();
-                                self.load_falcon_high_lift_showcase(ctx);
-                            }
-                        });
+                        if ui
+                            .button("✨ Falcon 3D UAV Showcase")
+                            .on_hover_text(
+                                "Load 5-element Falcon Winglet UAV with slotted takeoff flaps, 3D Cp hedgehog, streamlines, wake & polars",
+                            )
+                            .clicked()
+                        {
+                            ui.close_menu();
+                            self.load_falcon_showcase(ctx);
+                        }
 
                         ui.separator();
                         if ui.button("✖ Exit (Ctrl+Q)").clicked() {
@@ -1658,14 +1849,6 @@ impl KseAeroApp {
                                 ctx.clone(),
                             );
                         }
-                        if ui.button("🖼 Save Screenshot as BMP...").clicked() {
-                            ui.close_menu();
-                            self.dialogs.request_native(
-                                DialogIntent::SaveScreenshotBmp,
-                                Some(format!("{stem}_3d.bmp")),
-                                ctx.clone(),
-                            );
-                        }
                     });
 
                     // 3. Palette (Colormap / BORDER)
@@ -1675,12 +1858,11 @@ impl KseAeroApp {
                                 .selectable_value(&mut self.colormap.kind, pal, pal.label())
                                 .changed()
                             {
-                                if !self.colormap.auto_range {
-                                    if let Some((lo, hi)) = pal.native_range() {
+                                if !self.colormap.auto_range
+                                    && let Some((lo, hi)) = pal.native_range() {
                                         self.colormap.min_val = lo;
                                         self.colormap.max_val = hi;
                                     }
-                                }
                                 self.mark_dirty();
                             }
                         }
@@ -1750,6 +1932,14 @@ impl KseAeroApp {
                     ui.menu_button("Tools", |ui| {
                         let has_in = self.doc.parsed_input.is_some();
                         if ui
+                            .button("📐 3D Geometry & Winglet Builder...")
+                            .clicked()
+                        {
+                            self.show_bottom_panel = true;
+                            self.bottom_tab = BottomTab::GeometryStudio;
+                            ui.close_menu();
+                        }
+                        if ui
                             .add_enabled(
                                 has_in,
                                 egui::Button::new(
@@ -1777,7 +1967,7 @@ impl KseAeroApp {
                             .add_enabled(
                                 has_in,
                                 egui::Button::new(
-                                    "🔧 Regimes, 3D Wake Rollup (neL=1) & Ground Effect...",
+                                    "🔧 Flight, ISA Atmosphere, Wake & Streamlines...",
                                 ),
                             )
                             .clicked()
@@ -1789,13 +1979,15 @@ impl KseAeroApp {
                         if ui
                             .add_enabled(
                                 has_model,
-                                egui::Button::new("✂ 3D Section Slicer & Pressure Hedgehog..."),
+                                egui::Button::new("✂ 3D Section Slicer & Pressure Hedgehog"),
                             )
                             .clicked()
                         {
                             self.section_slicer.enabled = true;
+                            self.plots_state.local_kind = LocalChartKind::SectionCut3D;
+                            self.plots_state.view_mode = ResultsViewMode::Plots;
                             self.show_bottom_panel = true;
-                            self.bottom_tab = BottomTab::SectionSlicer;
+                            self.bottom_tab = BottomTab::Plots;
                             self.mark_dirty();
                             ui.close_menu();
                         }
@@ -1808,36 +2000,33 @@ impl KseAeroApp {
                         {
                             self.diagnostics_report =
                                 Some(run_mesh_diagnostics(&self.doc, self.diagnostics_tol));
+                            self.scene_sub_tab = SceneDeckSubTab::MeshDiagnostics;
                             self.show_bottom_panel = true;
-                            self.bottom_tab = BottomTab::SceneAndDiagnostics;
+                            self.bottom_tab = BottomTab::SceneAndInDeck;
                             self.mark_dirty();
                             ui.close_menu();
                         }
                         if ui
-                            .button("📐 Scene Objects, Transforms & Spatial Filter...")
+                            .button("📐 Scene Overlays, Spatial Filter & .in Deck...")
                             .clicked()
                         {
+                            self.scene_sub_tab = SceneDeckSubTab::OverlaysAndFilter;
                             self.show_bottom_panel = true;
-                            self.bottom_tab = BottomTab::SceneAndDiagnostics;
+                            self.bottom_tab = BottomTab::SceneAndInDeck;
                             ui.close_menu();
                         }
 
                         ui.separator();
-                        if ui.button("📈 2D Aerodynamic Plots").clicked() {
+                        if ui.button("📈 Results, Stability & Polars").clicked() {
                             self.show_bottom_panel = true;
                             self.bottom_tab = BottomTab::Plots;
                             self.plots_state.view_mode = ResultsViewMode::Plots;
                             ui.close_menu();
                         }
-                        if ui.button("📊 Polar Summary Table").clicked() {
+                        if ui.button("📝 Raw .in Input Deck Editor").clicked() {
+                            self.scene_sub_tab = SceneDeckSubTab::RawInEditor;
                             self.show_bottom_panel = true;
-                            self.bottom_tab = BottomTab::Plots;
-                            self.plots_state.view_mode = ResultsViewMode::Table;
-                            ui.close_menu();
-                        }
-                        if ui.button("📝 .in Input Deck Editor").clicked() {
-                            self.show_bottom_panel = true;
-                            self.bottom_tab = BottomTab::InEditor;
+                            self.bottom_tab = BottomTab::SceneAndInDeck;
                             ui.close_menu();
                         }
 
@@ -2000,6 +2189,33 @@ impl KseAeroApp {
         }
 
         if ui
+            .add_enabled(has_mesh, egui::Button::new("📐 3D CAD Surface Mesh (.stl)"))
+            .clicked()
+        {
+            ui.close_menu();
+            self.dialogs.request_native(
+                DialogIntent::ExportStl,
+                Some(format!("{stem}.stl")),
+                ctx.clone(),
+            );
+        }
+
+        if ui
+            .add_enabled(
+                has_regs && has_mesh,
+                egui::Button::new("📐 ANSYS Pressure Loads (.csv — Pa)"),
+            )
+            .clicked()
+        {
+            ui.close_menu();
+            self.dialogs.request_native(
+                DialogIntent::ExportAnsysCsv,
+                Some(format!("{stem}_ansys_pressure.csv")),
+                ctx.clone(),
+            );
+        }
+
+        if ui
             .add_enabled(has_mesh, egui::Button::new("📐 AutoCAD 3DFACE (.dxf)"))
             .clicked()
         {
@@ -2044,14 +2260,6 @@ impl KseAeroApp {
             self.dialogs.request_native(
                 DialogIntent::SaveScreenshotPng,
                 Some(format!("{stem}_3d.png")),
-                ctx.clone(),
-            );
-        }
-        if ui.button("🖼 Save 3D Screenshot (.bmp)").clicked() {
-            ui.close_menu();
-            self.dialogs.request_native(
-                DialogIntent::SaveScreenshotBmp,
-                Some(format!("{stem}_3d.bmp")),
                 ctx.clone(),
             );
         }
@@ -2127,13 +2335,15 @@ impl KseAeroApp {
 
                     if ui
                         .selectable_label(self.section_slicer.enabled, "✂ 3D Section")
-                        .on_hover_text("Toggle 3D cutting plane and surface-normal pressure hedgehog")
+                        .on_hover_text("Toggle 3D cutting plane, surface-normal pressure hedgehog, and synchronized 2D section chart")
                         .clicked()
                     {
                         self.section_slicer.enabled = !self.section_slicer.enabled;
                         if self.section_slicer.enabled {
+                            self.plots_state.local_kind = LocalChartKind::SectionCut3D;
+                            self.plots_state.view_mode = ResultsViewMode::Plots;
                             self.show_bottom_panel = true;
-                            self.bottom_tab = BottomTab::SectionSlicer;
+                            self.bottom_tab = BottomTab::Plots;
                         }
                         self.mark_dirty();
                     }
@@ -2357,12 +2567,10 @@ impl KseAeroApp {
                                     | ScalarField::NegCp
                                     | ScalarField::CpIncompressible
                             )
-                        {
-                            if let Some((lo, hi)) = self.colormap.kind.native_range() {
+                            && let Some((lo, hi)) = self.colormap.kind.native_range() {
                                 self.colormap.min_val = lo;
                                 self.colormap.max_val = hi;
                             }
-                        }
                         self.mark_dirty();
                     }
 
@@ -2527,6 +2735,91 @@ impl KseAeroApp {
                             .changed();
                     }
 
+                    // Compact inline 3D Section Slicer controls directly in sidebar when enabled
+                    if self.section_slicer.enabled && !self.doc.is_empty() {
+                        let (bmin, bmax) =
+                            compute_mesh_bounds(&self.doc, self.scene_settings.mirror_symmetry);
+                        let (c_min, c_max) = match self.section_slicer.axis {
+                            SectionAxis::SpanZ => (bmin[2], bmax[2]),
+                            SectionAxis::StationX => (bmin[0], bmax[0]),
+                            SectionAxis::WaterlineY => (bmin[1], bmax[1]),
+                        };
+                        let safe_max = if (c_max - c_min).abs() < 1.0e-4 {
+                            c_min + 1.0
+                        } else {
+                            c_max
+                        };
+                        egui::CollapsingHeader::new("✂ 3D Section Slicer")
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    for ax in SectionAxis::ALL {
+                                        if ui
+                                            .selectable_value(
+                                                &mut self.section_slicer.axis,
+                                                ax,
+                                                ax.coord_name(),
+                                            )
+                                            .changed()
+                                        {
+                                            let (lo, hi) = match ax {
+                                                SectionAxis::SpanZ => (bmin[2], bmax[2]),
+                                                SectionAxis::StationX => (bmin[0], bmax[0]),
+                                                SectionAxis::WaterlineY => (bmin[1], bmax[1]),
+                                            };
+                                            self.section_slicer.coordinate = 0.5 * (lo + hi);
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(
+                                            &mut self.section_slicer.coordinate,
+                                            c_min..=safe_max,
+                                        )
+                                        .step_by(0.005),
+                                    )
+                                    .changed();
+                                ui.horizontal(|ui| {
+                                    ui.label("Scale:");
+                                    changed |= ui
+                                        .add(
+                                            egui::DragValue::new(&mut self.section_slicer.scale_1)
+                                                .speed(0.02)
+                                                .range(-5.0..=5.0),
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .checkbox(&mut self.section_slicer.one_size, "Uniform")
+                                        .changed();
+                                });
+                                changed |= ui
+                                    .checkbox(
+                                        &mut self.section_slicer.show_normal_graph,
+                                        "3D Pressure Hedgehog",
+                                    )
+                                    .changed();
+                                ui.horizontal(|ui| {
+                                    changed |= ui
+                                        .checkbox(
+                                            &mut self.section_slicer.show_section_line,
+                                            "Contour",
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .checkbox(
+                                            &mut self.section_slicer.show_cutting_plane,
+                                            "Frame",
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .checkbox(&mut self.section_slicer.show_plane_axes, "Axes")
+                                        .changed();
+                                });
+                            });
+                    }
+
                     egui::CollapsingHeader::new("Advanced Overlays")
                         .default_open(false)
                         .show(ui, |ui| {
@@ -2617,8 +2910,8 @@ impl KseAeroApp {
                     }
 
                     // 4. Picked Panel Inspector (`Panel Info`)
-                    if let Some(pick) = self.selected_panel {
-                        if let Some(panel) = self.doc.mesh.panels.get(pick.panel_idx).copied() {
+                    if let Some(pick) = self.selected_panel
+                        && let Some(panel) = self.doc.mesh.panels.get(pick.panel_idx).copied() {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.heading("🔍 Panel Info");
@@ -2700,7 +2993,6 @@ impl KseAeroApp {
                                     }
                                 });
                         }
-                    }
                 });
             });
     }
@@ -2716,7 +3008,7 @@ impl KseAeroApp {
                 .exact_height(target_max_h)
         } else {
             let min_h = 200.0_f32.min(max_allowed);
-            let default_h = 305.0_f32.min(max_allowed);
+            let default_h = 340.0_f32.min(max_allowed);
             egui::TopBottomPanel::bottom("kse_bottom_dock")
                 .resizable(true)
                 .default_height(default_h)
@@ -2740,6 +3032,11 @@ impl KseAeroApp {
                             );
                             ui.selectable_value(
                                 &mut self.bottom_tab,
+                                BottomTab::GeometryStudio,
+                                "📐 3D Geometry",
+                            );
+                            ui.selectable_value(
+                                &mut self.bottom_tab,
                                 BottomTab::Mechanization,
                                 "✈ Flaps & Controls",
                             );
@@ -2751,22 +3048,12 @@ impl KseAeroApp {
                             ui.selectable_value(
                                 &mut self.bottom_tab,
                                 BottomTab::RegimesAndPhysics,
-                                "🔧 Regimes & Physics",
+                                "🔧 Flight & Physics",
                             );
                             ui.selectable_value(
                                 &mut self.bottom_tab,
-                                BottomTab::InEditor,
-                                "📝 .in Editor",
-                            );
-                            ui.selectable_value(
-                                &mut self.bottom_tab,
-                                BottomTab::SectionSlicer,
-                                "✂ 3D Sections",
-                            );
-                            ui.selectable_value(
-                                &mut self.bottom_tab,
-                                BottomTab::SceneAndDiagnostics,
-                                "🔬 Mesh & Overlays",
+                                BottomTab::SceneAndInDeck,
+                                "🔬 Scene & .in Deck",
                             );
                         });
                     });
@@ -2807,11 +3094,12 @@ impl KseAeroApp {
                             let avail_h = ui.available_height().max(130.0);
                             let left_w = ((avail_w - 14.0) * 0.46).max(220.0);
                             let right_w = (avail_w - left_w - 14.0).max(220.0);
+                            let mut split_cg_delta = None;
                             ui.allocate_ui_with_layout(
                                 Vec2::new(avail_w, avail_h),
                                 Layout::left_to_right(Align::Min),
                                 |ui| {
-                                    show_polar_chart_pane(
+                                    split_cg_delta = show_polar_chart_pane(
                                         ui,
                                         &self.doc,
                                         self.document_revision,
@@ -2831,10 +3119,15 @@ impl KseAeroApp {
                                     );
                                 },
                             );
+                            if let Some(dxc) = split_cg_delta {
+                                self.apply_live_cg_x_shift(dxc);
+                            }
                         }
                         ResultsViewMode::Plots | ResultsViewMode::Split => {
                             let prev_strip = self.selected_strip;
-                            show_plots_panel(
+                            let bounds =
+                                compute_mesh_bounds(&self.doc, self.scene_settings.mirror_symmetry);
+                            let plot_out = show_plots_panel(
                                 ui,
                                 &self.doc,
                                 self.document_revision,
@@ -2842,9 +3135,15 @@ impl KseAeroApp {
                                 &mut self.selected_strip,
                                 &mut self.plots_state,
                                 self.scalar_field,
-                                Some((&self.section_slicer, &self.section_cut)),
+                                &mut self.section_slicer,
+                                &self.section_cut,
+                                bounds,
+                                &self.structural_cfg,
                             );
-                            if self.selected_strip != prev_strip {
+                            if let Some(dxc) = plot_out.cg_x_delta {
+                                self.apply_live_cg_x_shift(dxc);
+                            }
+                            if self.selected_strip != prev_strip || plot_out.section_changed {
                                 self.mark_dirty();
                             }
                         }
@@ -2860,6 +3159,29 @@ impl KseAeroApp {
                         );
                     }
                 }
+                BottomTab::GeometryStudio => {
+                    let is_solving = self.solver_rx.is_some();
+                    let geom_out = show_geometry_studio_tab(
+                        ui,
+                        self.doc.parsed_input.as_ref(),
+                        &mut self.geometry_studio,
+                        is_solving,
+                    );
+                    if geom_out.request_new_wing {
+                        self.new_parametric_wing(ctx);
+                    } else if let Some(updated_inp) = geom_out.modified_input {
+                        self.apply_parsed_input_update(updated_inp, true);
+                        if let Some(msg) = geom_out.status_msg {
+                            self.status_msg = msg;
+                        }
+                    }
+                    if let Some(err) = geom_out.error_msg {
+                        self.error_banner = Some(err);
+                    }
+                    if geom_out.request_solve {
+                        self.start_background_solve(ctx.clone());
+                    }
+                }
                 BottomTab::Mechanization => {
                     self.show_mechanization_tab(ui, ctx);
                 }
@@ -2869,14 +3191,8 @@ impl KseAeroApp {
                 BottomTab::RegimesAndPhysics => {
                     self.show_regimes_and_physics_tab(ui, ctx);
                 }
-                BottomTab::InEditor => {
-                    self.show_in_editor(ui, ctx);
-                }
-                BottomTab::SectionSlicer => {
-                    self.show_section_slicer_tab(ui);
-                }
-                BottomTab::SceneAndDiagnostics => {
-                    self.show_scene_and_diagnostics_tab(ui, ctx);
+                BottomTab::SceneAndInDeck => {
+                    self.show_scene_and_in_deck_tab(ui, ctx);
                 }
             }
         });
@@ -3246,87 +3562,316 @@ impl KseAeroApp {
                                     .changed();
                                 ui.end_row();
                             });
+
+                        ui.separator();
+                        // 1-Click 3D Off-Body Streamline Rake (`lnT = 1`)
+                        ui.horizontal_wrapped(|ui| {
+                            let mut sl_on = inp.config.streamline_flag > 0;
+                            if ui
+                                .checkbox(&mut sl_on, "🌊 3D Streamline Rake (lnT)")
+                                .on_hover_text(
+                                    "Trace 3D off-body streamlines over the wing, flap slot, and wingtip vortex",
+                                )
+                                .changed()
+                            {
+                                if sl_on {
+                                    let band = build_streamline_band_for_mesh(
+                                        &self.doc.mesh,
+                                        self.regimes_gui.streamline_preset,
+                                    );
+                                    inp.config.streamline_flag = 1;
+                                    for r in &mut inp.regimes {
+                                        r.streamline_bands = vec![band.clone()];
+                                    }
+                                    self.scene_settings.show_streamlines = true;
+                                } else {
+                                    inp.config.streamline_flag = 0;
+                                    for r in &mut inp.regimes {
+                                        r.streamline_bands.clear();
+                                    }
+                                }
+                                cfg_changed = true;
+                            }
+                            egui::ComboBox::from_id_salt("streamline_rake_preset")
+                                .selected_text(self.regimes_gui.streamline_preset.label())
+                                .show_ui(ui, |ui| {
+                                    for p in StreamlineRakePreset::ALL {
+                                        if ui
+                                            .selectable_value(
+                                                &mut self.regimes_gui.streamline_preset,
+                                                p,
+                                                p.label(),
+                                            )
+                                            .changed()
+                                            && inp.config.streamline_flag > 0
+                                        {
+                                            let band =
+                                                build_streamline_band_for_mesh(&self.doc.mesh, p);
+                                            for r in &mut inp.regimes {
+                                                r.streamline_bands = vec![band.clone()];
+                                            }
+                                            self.scene_settings.show_streamlines = true;
+                                            cfg_changed = true;
+                                        }
+                                    }
+                                });
+                        });
+
+                        ui.separator();
+                        // Built-in ICAO ISA Standard Atmosphere Calculator (`H, M/V -> ρ, a, q_inf, Re`)
+                        let bk_ref = inp.ref_dims.ref_chord.max(0.01);
+                        let isa_cond = if self.regimes_gui.isa_use_speed_mps {
+                            IsaFlightCondition::from_altitude_and_speed(
+                                self.regimes_gui.isa_altitude_m,
+                                self.regimes_gui.isa_speed_mps,
+                                bk_ref,
+                            )
+                        } else {
+                            IsaFlightCondition::from_altitude_and_mach(
+                                self.regimes_gui.isa_altitude_m,
+                                self.regimes_gui.sweep_mach,
+                                bk_ref,
+                            )
+                        };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong("🌐 ISA Atmosphere:");
+                            ui.label("H:");
+                            ui.add(
+                                egui::DragValue::new(&mut self.regimes_gui.isa_altitude_m)
+                                    .speed(50.0)
+                                    .range(-500.0..=20_000.0)
+                                    .suffix(" m"),
+                            );
+                            ui.selectable_value(
+                                &mut self.regimes_gui.isa_use_speed_mps,
+                                false,
+                                "Mach",
+                            );
+                            ui.selectable_value(
+                                &mut self.regimes_gui.isa_use_speed_mps,
+                                true,
+                                "V (m/s)",
+                            );
+                            if self.regimes_gui.isa_use_speed_mps {
+                                ui.add(
+                                    egui::DragValue::new(&mut self.regimes_gui.isa_speed_mps)
+                                        .speed(1.0)
+                                        .range(1.0..=320.0)
+                                        .suffix(" m/s"),
+                                );
+                            } else {
+                                ui.add(
+                                    egui::DragValue::new(&mut self.regimes_gui.sweep_mach)
+                                        .speed(0.01)
+                                        .range(0.01..=0.92),
+                                );
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "ρ={:.4} kg/m³ | a={:.1} m/s | M={:.3} | V={:.1} m/s | q={:.0} Pa | Re={:.2}×10⁶",
+                                    isa_cond.isa.density_kg_m3,
+                                    isa_cond.isa.speed_of_sound_mps,
+                                    isa_cond.mach,
+                                    isa_cond.airspeed_mps,
+                                    isa_cond.dynamic_pressure_pa,
+                                    isa_cond.reynolds_millions
+                                ))
+                                .small()
+                                .color(Color32::from_rgb(138, 212, 255)),
+                            );
+                            if ui
+                                .small_button("Apply to Regimes & Structural q")
+                                .on_hover_text(
+                                    "Set Mach and Re(10^6) on all active flight regimes and update structural dynamic pressure q_inf",
+                                )
+                                .clicked()
+                            {
+                                self.regimes_gui.sweep_mach =
+                                    (isa_cond.mach * 1000.0).round() / 1000.0;
+                                self.regimes_gui.sweep_re_millions =
+                                    (isa_cond.reynolds_millions * 100.0).round() / 100.0;
+                                self.structural_cfg.dynamic_pressure_pa =
+                                    isa_cond.dynamic_pressure_pa;
+                                for r in &mut inp.regimes {
+                                    r.mach = self.regimes_gui.sweep_mach;
+                                    r.reynolds_millions = self.regimes_gui.sweep_re_millions;
+                                }
+                                cfg_changed = true;
+                            }
+                        });
                     });
                 },
                 );
 
                 ui.separator();
 
-                // RIGHT COLUMN: 1-Click Alpha Polar Sweep Generator + Editable Flight Regime Table
+                // RIGHT COLUMN: Multi-Axis Polar Sweep Generator (Alpha/Beta/Mach/H_ekr) + Editable Flight Regimes
                 ui.allocate_ui_with_layout(
                     Vec2::new(right_w, avail_h),
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.set_min_height(avail_h);
                         ui.horizontal_wrapped(|ui| {
-                    ui.strong("⚡ Polar Sweep:");
-                    ui.label("α:");
+                    ui.strong("⚡ Sweep:");
+                    let prev_axis = self.regimes_gui.sweep_axis;
+                    egui::ComboBox::from_id_salt("sweep_axis_combo")
+                        .width(105.0)
+                        .selected_text(self.regimes_gui.sweep_axis.label())
+                        .show_ui(ui, |ui| {
+                            for ax in SweepAxisMode::ALL {
+                                ui.selectable_value(
+                                    &mut self.regimes_gui.sweep_axis,
+                                    ax,
+                                    ax.label(),
+                                );
+                            }
+                        });
+                    if self.regimes_gui.sweep_axis != prev_axis {
+                        match self.regimes_gui.sweep_axis {
+                            SweepAxisMode::Alpha => {
+                                self.regimes_gui.sweep_start = -4.0;
+                                self.regimes_gui.sweep_end = 10.0;
+                                self.regimes_gui.sweep_step = 2.0;
+                            }
+                            SweepAxisMode::Beta => {
+                                self.regimes_gui.sweep_start = 0.0;
+                                self.regimes_gui.sweep_end = 12.0;
+                                self.regimes_gui.sweep_step = 2.0;
+                            }
+                            SweepAxisMode::Mach => {
+                                self.regimes_gui.sweep_start = 0.15;
+                                self.regimes_gui.sweep_end = 0.55;
+                                self.regimes_gui.sweep_step = 0.10;
+                            }
+                            SweepAxisMode::GroundHeight => {
+                                self.regimes_gui.sweep_start = -2.5;
+                                self.regimes_gui.sweep_end = -0.3;
+                                self.regimes_gui.sweep_step = 0.4;
+                            }
+                        }
+                    }
+
+                    let (v_speed, v_min, v_max) = match self.regimes_gui.sweep_axis {
+                        SweepAxisMode::Alpha => (0.5, -30.0, 45.0),
+                        SweepAxisMode::Beta => (0.5, -30.0, 30.0),
+                        SweepAxisMode::Mach => (0.01, 0.02, 0.92),
+                        SweepAxisMode::GroundHeight => (0.05, -200.0, 0.0),
+                    };
                     ui.add(
-                        egui::DragValue::new(&mut self.regimes_gui.alpha_start_deg)
-                            .speed(0.5)
-                            .range(-30.0..=40.0)
-                            .suffix("°"),
+                        egui::DragValue::new(&mut self.regimes_gui.sweep_start)
+                            .speed(v_speed)
+                            .range(v_min..=v_max),
                     );
                     ui.label("..");
                     ui.add(
-                        egui::DragValue::new(&mut self.regimes_gui.alpha_end_deg)
-                            .speed(0.5)
-                            .range(-30.0..=45.0)
-                            .suffix("°"),
+                        egui::DragValue::new(&mut self.regimes_gui.sweep_end)
+                            .speed(v_speed)
+                            .range(v_min..=v_max),
                     );
                     ui.label("step:");
                     ui.add(
-                        egui::DragValue::new(&mut self.regimes_gui.alpha_step_deg)
-                            .speed(0.25)
-                            .range(0.25..=20.0)
-                            .suffix("°"),
+                        egui::DragValue::new(&mut self.regimes_gui.sweep_step)
+                            .speed(if self.regimes_gui.sweep_axis == SweepAxisMode::Mach {
+                                0.01
+                            } else {
+                                0.25
+                            })
+                            .range(0.01..=20.0),
                     );
-                    ui.label("M:");
-                    ui.add(
-                        egui::DragValue::new(&mut self.regimes_gui.sweep_mach)
-                            .speed(0.01)
-                            .range(0.0..=0.92),
-                    );
-                    ui.label("Re(10^6):");
-                    ui.add(
-                        egui::DragValue::new(&mut self.regimes_gui.sweep_re_millions)
-                            .speed(0.1)
-                            .range(0.05..=200.0),
-                    );
-                    if inp.config.ground_effect > 0 {
-                        ui.label("Y_ekr:");
+                    if self.regimes_gui.sweep_axis != SweepAxisMode::Alpha {
+                        ui.label("α°:");
                         ui.add(
-                            egui::DragValue::new(&mut self.regimes_gui.sweep_ground_height)
-                                .speed(0.05)
-                                .range(-200.0..=200.0),
+                            egui::DragValue::new(&mut self.regimes_gui.sweep_alpha_deg)
+                                .speed(0.5)
+                                .range(-30.0..=40.0),
+                        );
+                    }
+                    if self.regimes_gui.sweep_axis != SweepAxisMode::Mach {
+                        ui.label("M:");
+                        ui.add(
+                            egui::DragValue::new(&mut self.regimes_gui.sweep_mach)
+                                .speed(0.01)
+                                .range(0.0..=0.92),
+                        );
+                        ui.label("Re:");
+                        ui.add(
+                            egui::DragValue::new(&mut self.regimes_gui.sweep_re_millions)
+                                .speed(0.1)
+                                .range(0.05..=200.0),
                         );
                     }
                     if ui
-                        .button("⚡ Generate Sweep")
-                        .on_hover_text("Replace regime table with a uniform Alpha polar sweep")
+                        .button("⚡ Generate")
+                        .on_hover_text("Replace regime table with a uniform sweep along the chosen parameter (Mach sweeps auto-compute ISA Re)")
                         .clicked()
                     {
                         let template = inp.regimes.first().cloned();
-                        let step = self.regimes_gui.alpha_step_deg.abs().max(0.25);
-                        let mut a = self.regimes_gui.alpha_start_deg;
-                        let a_end = self.regimes_gui.alpha_end_deg.max(a);
+                        let step = self.regimes_gui.sweep_step.abs().max(0.01);
+                        let mut cur = self.regimes_gui.sweep_start;
+                        let end = self.regimes_gui.sweep_end.max(cur);
+                        let bk_ref = inp.ref_dims.ref_chord.max(0.01);
+                        if self.regimes_gui.sweep_axis == SweepAxisMode::GroundHeight {
+                            inp.config.ground_effect = 1;
+                            self.scene_settings.show_ground = true;
+                        }
                         let mut generated = Vec::new();
-                        while a <= a_end + 1.0e-6 && generated.len() < 40 {
+                        while cur <= end + 1.0e-6 && generated.len() < 40 {
+                            let val = (cur * 1000.0).round() / 1000.0;
+                            let (mach, alpha_deg, beta_deg, ground_height, re_m) =
+                                match self.regimes_gui.sweep_axis {
+                                    SweepAxisMode::Alpha => (
+                                        self.regimes_gui.sweep_mach,
+                                        val,
+                                        self.regimes_gui.sweep_beta_deg,
+                                        if inp.config.ground_effect > 0
+                                            && self.regimes_gui.sweep_ground_height.abs() <= 1.0e-4
+                                        {
+                                            -1.0
+                                        } else {
+                                            self.regimes_gui.sweep_ground_height
+                                        },
+                                        self.regimes_gui.sweep_re_millions,
+                                    ),
+                                    SweepAxisMode::Beta => (
+                                        self.regimes_gui.sweep_mach,
+                                        self.regimes_gui.sweep_alpha_deg,
+                                        val,
+                                        self.regimes_gui.sweep_ground_height,
+                                        self.regimes_gui.sweep_re_millions,
+                                    ),
+                                    SweepAxisMode::Mach => {
+                                        let cond = IsaFlightCondition::from_altitude_and_mach(
+                                            self.regimes_gui.isa_altitude_m,
+                                            val,
+                                            bk_ref,
+                                        );
+                                        (
+                                            val,
+                                            self.regimes_gui.sweep_alpha_deg,
+                                            self.regimes_gui.sweep_beta_deg,
+                                            self.regimes_gui.sweep_ground_height,
+                                            (cond.reynolds_millions * 100.0).round() / 100.0,
+                                        )
+                                    }
+                                    SweepAxisMode::GroundHeight => (
+                                        self.regimes_gui.sweep_mach,
+                                        self.regimes_gui.sweep_alpha_deg,
+                                        self.regimes_gui.sweep_beta_deg,
+                                        val,
+                                        self.regimes_gui.sweep_re_millions,
+                                    ),
+                                };
                             generated.push(FlightRegime {
-                                mach: self.regimes_gui.sweep_mach,
-                                alpha_deg: (a * 1000.0).round() / 1000.0,
-                                beta_deg: self.regimes_gui.sweep_beta_deg,
-                                ground_height: if inp.config.ground_effect > 0
-                                    && self.regimes_gui.sweep_ground_height.abs() <= 1.0e-4
-                                {
-                                    -1.0
-                                } else {
-                                    self.regimes_gui.sweep_ground_height
-                                },
+                                mach,
+                                alpha_deg,
+                                beta_deg,
+                                ground_height,
                                 w1: template.as_ref().map(|t| t.w1).unwrap_or(0.5),
                                 w2: template.as_ref().map(|t| t.w2).unwrap_or(0.5),
                                 v8: template.as_ref().map(|t| t.v8).unwrap_or(0.5),
-                                reynolds_millions: self.regimes_gui.sweep_re_millions,
+                                reynolds_millions: re_m,
                                 probes: template
                                     .as_ref()
                                     .map(|t| t.probes.clone())
@@ -3336,7 +3881,7 @@ impl KseAeroApp {
                                     .map(|t| t.streamline_bands.clone())
                                     .unwrap_or_default(),
                             });
-                            a += step;
+                            cur += step;
                         }
                         if !generated.is_empty() {
                             inp.regimes = generated;
@@ -3442,12 +3987,11 @@ impl KseAeroApp {
                             });
                     });
 
-                if let Some(ri) = remove_reg {
-                    if inp.regimes.len() > 1 && ri < inp.regimes.len() {
+                if let Some(ri) = remove_reg
+                    && inp.regimes.len() > 1 && ri < inp.regimes.len() {
                         inp.regimes.remove(ri);
                         cfg_changed = true;
                     }
-                }
                     },
                 );
             },
@@ -3595,11 +4139,10 @@ impl KseAeroApp {
         self.active_regime = 0;
         self.selected_panel = None;
         self.selected_strip = select_default_wing_strip(&self.doc.mesh.strips);
-        if let Some(ref inp) = self.mech_working_base {
-            if let Some(main_id) = default_main_wing_id(&list_mechanizable_wings(inp)) {
+        if let Some(ref inp) = self.mech_working_base
+            && let Some(main_id) = default_main_wing_id(&list_mechanizable_wings(inp)) {
                 self.mech_config.target_wing_id = main_id;
             }
-        }
         self.scalar_field = ScalarField::ElementId;
         self.error_banner = None;
         self.status_msg = "Restored original clean unmodified .in geometry.".into();
@@ -3640,46 +4183,6 @@ impl KseAeroApp {
         });
         self.status_msg = "Pinned Clean Baseline as cyan 3D wireframe ghost overlay.".into();
         self.mark_dirty();
-    }
-
-    /// Automated showcase for `--self-test-gui --demo-mechanization`: stacks inboard single-slotted flaps
-    /// (`+28 deg`) + outboard differential ailerons (`+20 / -20 deg`) + wake + 3D section pressure hedgehog.
-    fn apply_demo_mechanization_showcase(&mut self, ctx: &egui::Context) {
-        if let Some(ref base) = self.mech_working_base {
-            if let Some(main_id) = default_main_wing_id(&list_mechanizable_wings(base)) {
-                self.mech_config = ControlSurfaceConfig {
-                    target_wing_id: main_id,
-                    kind: ControlDeviceKind::SingleSlottedFlap,
-                    span_start_pct: 12.0,
-                    span_end_pct: 54.0,
-                    chord_pct: 28.0,
-                    deflection_deg: 28.0,
-                    slot_gap_pct: 2.2,
-                    slot_overlap_pct: 1.5,
-                };
-                if self.commit_current_mechanization_device().is_ok() {
-                    self.mech_config.kind = ControlDeviceKind::DifferentialAileron;
-                    self.mech_config.span_start_pct = 12.0;
-                    self.mech_config.span_end_pct = 90.0;
-                    self.mech_config.chord_pct = 25.0;
-                    self.mech_config.deflection_deg = 20.0;
-                    let _ = self.preview_mechanization_live();
-                }
-            }
-        }
-        self.toggle_clean_baseline_ghost();
-        self.scene_settings.show_wake = true;
-        self.colormap.show_isolines = true;
-        let (_bmin, bmax) = compute_mesh_bounds(&self.doc, self.scene_settings.mirror_symmetry);
-        self.section_slicer.enabled = true;
-        self.section_slicer.coordinate = (0.33 * bmax[2].abs()).max(0.05);
-        self.show_bottom_panel = true;
-        self.bottom_tab = BottomTab::Mechanization;
-        self.fit_camera_to_scene();
-        self.mark_dirty();
-        if self.solver_rx.is_none() {
-            self.start_background_solve(ctx.clone());
-        }
     }
 
     fn show_mechanization_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -3906,11 +4409,10 @@ impl KseAeroApp {
             });
         }
 
-        if changed {
-            if let Err(e) = self.preview_mechanization_live() {
+        if changed
+            && let Err(e) = self.preview_mechanization_live() {
                 self.error_banner = Some(e);
             }
-        }
 
         ui.add_space(5.0);
 
@@ -3934,11 +4436,9 @@ impl KseAeroApp {
                 .button("✈ Preview Cut Now")
                 .on_hover_text("Apply current slider cut & deflection to the 3D mesh without solving yet")
                 .clicked()
-            {
-                if let Err(e) = self.preview_mechanization_live() {
+                && let Err(e) = self.preview_mechanization_live() {
                     self.error_banner = Some(e);
                 }
-            }
 
             let ghost_active = self.has_clean_baseline_ghost();
             if ui
@@ -3953,11 +4453,9 @@ impl KseAeroApp {
                 .button("➕ Commit & Add Another Device")
                 .on_hover_text("Bake this control surface into the working .in deck so you can add a second/third device (e.g. flaps + ailerons + elevator)")
                 .clicked()
-            {
-                if let Err(e) = self.commit_current_mechanization_device() {
+                && let Err(e) = self.commit_current_mechanization_device() {
                     self.error_banner = Some(e);
                 }
-            }
 
             if ui
                 .button("↺ Reset to Clean Model")
@@ -4010,131 +4508,6 @@ impl KseAeroApp {
             }
         });
         });
-    }
-
-    fn show_section_slicer_tab(&mut self, ui: &mut egui::Ui) {
-        let (bmin, bmax) = compute_mesh_bounds(&self.doc, self.scene_settings.mirror_symmetry);
-        let mut changed = false;
-
-        egui::ScrollArea::vertical()
-            .id_salt("kse_section_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-
-        ui.horizontal_wrapped(|ui| {
-            changed |= ui
-                .checkbox(
-                    &mut self.section_slicer.enabled,
-                    RichText::new("Enable Cutting Plane & 3D Pressure Hedgehog").strong(),
-                )
-                .changed();
-
-            ui.separator();
-            ui.label("Plane:");
-            for ax in SectionAxis::ALL {
-                if ui
-                    .selectable_value(&mut self.section_slicer.axis, ax, ax.label())
-                    .changed()
-                {
-                    let (lo, hi) = match ax {
-                        SectionAxis::SpanZ => (bmin[2], bmax[2]),
-                        SectionAxis::StationX => (bmin[0], bmax[0]),
-                        SectionAxis::WaterlineY => (bmin[1], bmax[1]),
-                    };
-                    self.section_slicer.coordinate = 0.5 * (lo + hi);
-                    changed = true;
-                }
-            }
-
-            if ui
-                .button("📈 Open 2D Section Chart")
-                .clicked()
-            {
-                self.section_slicer.enabled = true;
-                self.plots_state.local_kind = LocalChartKind::SectionCut3D;
-                self.bottom_tab = BottomTab::Plots;
-                changed = true;
-            }
-        });
-
-        ui.add_space(6.0);
-        let (c_min, c_max) = match self.section_slicer.axis {
-            SectionAxis::SpanZ => (bmin[2], bmax[2]),
-            SectionAxis::StationX => (bmin[0], bmax[0]),
-            SectionAxis::WaterlineY => (bmin[1], bmax[1]),
-        };
-        let safe_max = if (c_max - c_min).abs() < 1.0e-4 {
-            c_min + 1.0
-        } else {
-            c_max
-        };
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label(format!("Coordinate ({}):", self.section_slicer.axis.coord_name()));
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut self.section_slicer.coordinate, c_min..=safe_max)
-                        .step_by(0.005),
-                )
-                .changed();
-
-            ui.separator();
-            ui.label("Scale 1 (3D Normals):");
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut self.section_slicer.scale_1)
-                        .speed(0.02)
-                        .range(-5.0..=5.0),
-                )
-                .changed();
-
-            ui.label("Scale 2 (2D Chart):");
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut self.section_slicer.scale_2)
-                        .speed(0.05)
-                        .range(0.05..=20.0),
-                )
-                .changed();
-        });
-
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            changed |= ui
-                .checkbox(&mut self.section_slicer.show_section_line, "Section Contour (3D)")
-                .changed();
-            changed |= ui
-                .checkbox(&mut self.section_slicer.show_cutting_plane, "Cutting Plane Frame")
-                .changed();
-            changed |= ui
-                .checkbox(
-                    &mut self.section_slicer.show_normal_graph,
-                    "Normal Distribution (3D Pressure Hedgehog)",
-                )
-                .changed();
-            changed |= ui
-                .checkbox(&mut self.section_slicer.show_plane_axes, "Plane Axes")
-                .changed();
-            changed |= ui
-                .checkbox(&mut self.section_slicer.one_size, "Uniform Vector Length")
-                .changed();
-        });
-
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new(format!(
-                "Intersected panel segments: {}  (upper points: {}, lower points: {})",
-                self.section_cut.segments.len(),
-                self.section_cut.upper_curve.len(),
-                self.section_cut.lower_curve.len()
-            ))
-            .color(Color32::from_rgb(170, 195, 225)),
-        );
-        });
-
-        if changed {
-            self.mark_dirty();
-        }
     }
 
     fn show_border_modal(&mut self, ctx: &egui::Context) {
@@ -4248,141 +4621,197 @@ impl KseAeroApp {
                     self.colormap.update_stop(idx, val, rgb);
                     self.mark_dirty();
                 }
-                if let Some(idx) = delete_idx {
-                    if self.colormap.remove_stop(idx) {
+                if let Some(idx) = delete_idx
+                    && self.colormap.remove_stop(idx) {
                         self.mark_dirty();
                     }
-                }
             });
 
         self.show_border_window = open;
     }
 
-    fn show_scene_and_diagnostics_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let mut dirty = false;
-        egui::ScrollArea::vertical()
-            .id_salt("kse_mesh_overlays_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-            ui.columns(3, |cols| {
-                // Column 1: Mesh Quality & Duplicate Node Diagnostics
-                cols[0].strong("🔬 Mesh Quality & Duplicate Nodes");
-                cols[0].horizontal(|ui| {
-                    ui.label("Tolerance ε, m:");
-                    ui.add(
-                        egui::DragValue::new(&mut self.diagnostics_tol)
-                            .speed(1.0e-5)
-                            .range(1.0e-7..=0.5)
-                            .max_decimals(6),
-                    );
-                    if ui.button("Inspect Mesh").clicked() {
-                        self.diagnostics_report =
-                            Some(run_mesh_diagnostics(&self.doc, self.diagnostics_tol));
-                        dirty = true;
-                    }
-                });
-                if cols[0]
-                    .checkbox(
-                        &mut self.diagnostics_show_markers,
-                        "Highlight suspect nodes in 3D",
-                    )
-                    .changed()
-                {
-                    dirty = true;
-                }
-                if let Some(ref rep) = self.diagnostics_report {
-                    cols[0].monospace(format!(
-                        "Panels: {} | Unique welded nodes: {}\nNear-duplicate (micro-gap) nodes: {}\nCollapsed-edge panels: {}\nZero-area: {} | Warped (>25°): {}",
-                        rep.total_panels,
-                        rep.unique_welded_nodes,
-                        rep.suspect_near_duplicate_nodes,
-                        rep.collapsed_edge_panels.len(),
-                        rep.zero_area_panels.len(),
-                        rep.warped_panels.len(),
-                    ));
-                }
+    fn show_scene_and_in_deck_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(
+                &mut self.scene_sub_tab,
+                SceneDeckSubTab::OverlaysAndFilter,
+                "📐 Overlays & Spatial Filter",
+            );
+            ui.selectable_value(
+                &mut self.scene_sub_tab,
+                SceneDeckSubTab::MeshDiagnostics,
+                "🔬 Mesh Quality",
+            );
+            ui.selectable_value(
+                &mut self.scene_sub_tab,
+                SceneDeckSubTab::RawInEditor,
+                "📝 Raw .in Deck",
+            );
+        });
+        ui.add_space(4.0);
 
-                // Column 2: Spatial Domain Filter & 4-Column Scalar Mesh Export
-                cols[1].strong("🌈 Spatial Domain Filter & Export");
-                let sf = &mut self.scene_settings.spatial_filter;
-                dirty |= cols[1]
-                    .checkbox(&mut sf.enabled, "Clip to Xmin..Xmax, Zmin..Zmax")
-                    .changed();
-                cols[1].horizontal(|ui| {
-                    ui.label("X:");
-                    dirty |= ui.add(egui::DragValue::new(&mut sf.x_min).speed(0.05)).changed();
-                    ui.label("..");
-                    dirty |= ui.add(egui::DragValue::new(&mut sf.x_max).speed(0.05)).changed();
-                    ui.label("Z:");
-                    dirty |= ui.add(egui::DragValue::new(&mut sf.z_min).speed(0.05)).changed();
-                    ui.label("..");
-                    dirty |= ui.add(egui::DragValue::new(&mut sf.z_max).speed(0.05)).changed();
-                });
-                cols[1].horizontal(|ui| {
-                    ui.label("Surface:");
-                    egui::ComboBox::from_id_salt("spatial_surface_side_combo")
-                        .selected_text(sf.side.label())
-                        .show_ui(ui, |ui| {
-                            for side in [
-                                SurfaceSideFilter::All,
-                                SurfaceSideFilter::UpperOnly,
-                                SurfaceSideFilter::LowerOnly,
-                            ] {
-                                if ui.selectable_value(&mut sf.side, side, side.label()).changed() {
-                                    dirty = true;
+        match self.scene_sub_tab {
+            SceneDeckSubTab::OverlaysAndFilter => {
+                let mut dirty = false;
+                egui::ScrollArea::vertical()
+                    .id_salt("kse_mesh_overlays_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.columns(2, |cols| {
+                            // Column 1: Spatial Domain Filter & 4-Column Scalar Mesh Export
+                            cols[0].strong("🌈 Spatial Domain Filter & Scalar Export");
+                            let sf = &mut self.scene_settings.spatial_filter;
+                            dirty |= cols[0]
+                                .checkbox(&mut sf.enabled, "Clip to Xmin..Xmax, Zmin..Zmax")
+                                .changed();
+                            cols[0].horizontal(|ui| {
+                                ui.label("X:");
+                                dirty |= ui
+                                    .add(egui::DragValue::new(&mut sf.x_min).speed(0.05))
+                                    .changed();
+                                ui.label("..");
+                                dirty |= ui
+                                    .add(egui::DragValue::new(&mut sf.x_max).speed(0.05))
+                                    .changed();
+                                ui.label("Z:");
+                                dirty |= ui
+                                    .add(egui::DragValue::new(&mut sf.z_min).speed(0.05))
+                                    .changed();
+                                ui.label("..");
+                                dirty |= ui
+                                    .add(egui::DragValue::new(&mut sf.z_max).speed(0.05))
+                                    .changed();
+                            });
+                            cols[0].horizontal(|ui| {
+                                ui.label("Surface:");
+                                egui::ComboBox::from_id_salt("spatial_surface_side_combo")
+                                    .selected_text(sf.side.label())
+                                    .show_ui(ui, |ui| {
+                                        for side in [
+                                            SurfaceSideFilter::All,
+                                            SurfaceSideFilter::UpperOnly,
+                                            SurfaceSideFilter::LowerOnly,
+                                        ] {
+                                            if ui
+                                                .selectable_value(&mut sf.side, side, side.label())
+                                                .changed()
+                                            {
+                                                dirty = true;
+                                            }
+                                        }
+                                    });
+                            });
+                            if cols[0]
+                                .button("💾 Export Scalar Mesh (.geo / .dat)")
+                                .clicked()
+                            {
+                                let stem = self.default_stem();
+                                let unit = self.scalar_field.short_unit().to_lowercase();
+                                self.dialogs.request_native(
+                                    DialogIntent::ExportScalarGeo,
+                                    Some(format!("{stem}_{unit}.dat")),
+                                    ctx.clone(),
+                                );
+                            }
+
+                            // Column 2: Scene Objects & 6-DOF Transformations
+                            cols[1].horizontal(|ui| {
+                                ui.strong("📐 Scene Objects & 6-DOF Transforms");
+                                if ui.small_button("➕ Add .geo/.in").clicked() {
+                                    self.dialogs.request_native(
+                                        DialogIntent::AddOverlayGeometry,
+                                        None,
+                                        ctx.clone(),
+                                    );
                                 }
+                            });
+                            dirty |= edit_transform_inline(
+                                &mut cols[1],
+                                "Primary Model",
+                                &mut self.doc.base_transform,
+                            );
+
+                            let mut remove_ov: Option<usize> = None;
+                            for (oi, ov) in self.doc.overlays.iter_mut().enumerate() {
+                                cols[1].separator();
+                                cols[1].horizontal(|ui| {
+                                    dirty |= ui.checkbox(&mut ov.visible, &ov.name).changed();
+                                    dirty |=
+                                        ui.checkbox(&mut ov.wireframe_only, "Wire").changed();
+                                    if ui.small_button("🗑").clicked() {
+                                        remove_ov = Some(oi);
+                                    }
+                                });
+                                dirty |= edit_transform_inline(
+                                    &mut cols[1],
+                                    &format!("ov_{oi}"),
+                                    &mut ov.transform,
+                                );
+                            }
+                            if let Some(idx) = remove_ov
+                                && idx < self.doc.overlays.len()
+                            {
+                                self.doc.overlays.remove(idx);
+                                dirty = true;
                             }
                         });
-                });
-                if cols[1]
-                    .button("💾 Export Scalar Mesh (.geo / .dat)")
-                    .clicked()
-                {
-                    let stem = self.default_stem();
-                    let unit = self.scalar_field.short_unit().to_lowercase();
-                    self.dialogs.request_native(
-                        DialogIntent::ExportScalarGeo,
-                        Some(format!("{stem}_{unit}.dat")),
-                        ctx.clone(),
-                    );
+                    });
+                if dirty {
+                    self.mark_dirty();
                 }
-
-                // Column 3: Scene Objects & 3D Transformations (`DIALOG 4100..4600`)
-                cols[2].horizontal(|ui| {
-                    ui.strong("📐 Scene Objects & Transforms");
-                    if ui.small_button("➕ Add .geo/.in").clicked() {
-                        self.dialogs.request_native(
-                            DialogIntent::AddOverlayGeometry,
-                            None,
-                            ctx.clone(),
-                        );
-                    }
-                });
-                dirty |= edit_transform_inline(&mut cols[2], "Primary Model", &mut self.doc.base_transform);
-
-                let mut remove_ov: Option<usize> = None;
-                for (oi, ov) in self.doc.overlays.iter_mut().enumerate() {
-                    cols[2].separator();
-                    cols[2].horizontal(|ui| {
-                        dirty |= ui.checkbox(&mut ov.visible, &ov.name).changed();
-                        dirty |= ui.checkbox(&mut ov.wireframe_only, "Wire").changed();
-                        if ui.small_button("🗑").clicked() {
-                            remove_ov = Some(oi);
+            }
+            SceneDeckSubTab::MeshDiagnostics => {
+                let mut dirty = false;
+                egui::ScrollArea::vertical()
+                    .id_salt("kse_mesh_diag_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong("🔬 Mesh Quality & Duplicate Node Diagnostics");
+                            ui.label("Tolerance ε, m:");
+                            ui.add(
+                                egui::DragValue::new(&mut self.diagnostics_tol)
+                                    .speed(1.0e-5)
+                                    .range(1.0e-7..=0.5)
+                                    .max_decimals(6),
+                            );
+                            if ui.button("Inspect Mesh").clicked() {
+                                self.diagnostics_report =
+                                    Some(run_mesh_diagnostics(&self.doc, self.diagnostics_tol));
+                                dirty = true;
+                            }
+                            dirty |= ui
+                                .checkbox(
+                                    &mut self.diagnostics_show_markers,
+                                    "Highlight suspect nodes in 3D",
+                                )
+                                .changed();
+                        });
+                        ui.add_space(4.0);
+                        if let Some(ref rep) = self.diagnostics_report {
+                            ui.monospace(format!(
+                                "Panels: {} | Unique welded nodes: {}\nNear-duplicate (micro-gap) nodes: {}\nCollapsed-edge panels: {}\nZero-area panels: {} | Warped (>25°) panels: {}",
+                                rep.total_panels,
+                                rep.unique_welded_nodes,
+                                rep.suspect_near_duplicate_nodes,
+                                rep.collapsed_edge_panels.len(),
+                                rep.zero_area_panels.len(),
+                                rep.warped_panels.len(),
+                            ));
+                        } else {
+                            ui.label(
+                                RichText::new("Click Inspect Mesh to scan for micro-gaps, duplicate vertices, zero-area panels, and high warp angles.")
+                                    .color(Color32::from_rgb(160, 175, 198)),
+                            );
                         }
                     });
-                    dirty |= edit_transform_inline(&mut cols[2], &format!("ov_{oi}"), &mut ov.transform);
+                if dirty {
+                    self.mark_dirty();
                 }
-                if let Some(idx) = remove_ov {
-                    if idx < self.doc.overlays.len() {
-                        self.doc.overlays.remove(idx);
-                        dirty = true;
-                    }
-                }
-            });
-        });
-
-        if dirty {
-            self.mark_dirty();
+            }
+            SceneDeckSubTab::RawInEditor => {
+                self.show_in_editor(ui, ctx);
+            }
         }
     }
 
@@ -4405,6 +4834,14 @@ impl KseAeroApp {
             )
             .on_hover_text(
                 "Per-strip chord, area, reference coordinates (XB, YB, ZB), forces, and local moments for the active regime",
+            );
+            ui.selectable_value(
+                &mut self.plots_state.table_mode,
+                ResultsTableMode::StructuralLoads,
+                "📐 Structural Loads (N, N·m)",
+            )
+            .on_hover_text(
+                "Spanwise wing beam shear Q_y(z), bending moment M_bend(z), and torsion M_tors(z) in physical units",
             );
             ui.separator();
             match self.plots_state.table_mode {
@@ -4432,6 +4869,36 @@ impl KseAeroApp {
                             }
                             Err(e) => self.error_banner = Some(e),
                         }
+                    }
+                }
+                ResultsTableMode::StructuralLoads => {
+                    if ui.button("📋 Copy Structural TSV").clicked()
+                        && let Some(rep) = compute_wing_structural_loads(
+                            &self.doc,
+                            self.active_regime,
+                            &self.structural_cfg,
+                        ) {
+                            let tsv = format_structural_loads_tsv(&rep);
+                            match copy_text_to_clipboard(&tsv) {
+                                Ok(()) => {
+                                    self.status_msg =
+                                        "Wing structural beam loads copied to clipboard (Excel TSV)."
+                                            .into();
+                                }
+                                Err(e) => self.error_banner = Some(e),
+                            }
+                        }
+                    if ui
+                        .button("📐 ANSYS Pressure (.csv)")
+                        .on_hover_text("Export physical surface gauge pressure [Pa] for ANSYS Mechanical External Data")
+                        .clicked()
+                    {
+                        let stem = self.default_stem();
+                        self.dialogs.request_native(
+                            DialogIntent::ExportAnsysCsv,
+                            Some(format!("{stem}_ansys_pressure.csv")),
+                            ctx.clone(),
+                        );
                     }
                 }
             }
@@ -4578,6 +5045,115 @@ impl KseAeroApp {
                     self.mark_dirty();
                 }
             }
+            ResultsTableMode::StructuralLoads => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(
+                        &mut self.structural_cfg.use_mass_load_factor,
+                        true,
+                        "Mass + Load Factor",
+                    );
+                    ui.selectable_value(
+                        &mut self.structural_cfg.use_mass_load_factor,
+                        false,
+                        "Direct q_inf (Pa)",
+                    );
+                    if self.structural_cfg.use_mass_load_factor {
+                        ui.label("m0:");
+                        ui.add(
+                            egui::DragValue::new(&mut self.structural_cfg.mass_kg)
+                                .speed(0.5)
+                                .range(0.1..=50_000.0)
+                                .suffix(" kg"),
+                        );
+                        ui.label("n_y:");
+                        ui.add(
+                            egui::DragValue::new(&mut self.structural_cfg.load_factor_ny)
+                                .speed(0.1)
+                                .range(0.1..=12.0)
+                                .suffix(" g"),
+                        );
+                    } else {
+                        ui.label("q_inf:");
+                        ui.add(
+                            egui::DragValue::new(&mut self.structural_cfg.dynamic_pressure_pa)
+                                .speed(10.0)
+                                .range(1.0..=500_000.0)
+                                .suffix(" Pa"),
+                        );
+                    }
+                    ui.label("Spar x_EA/c:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.structural_cfg.elastic_axis_xc)
+                            .speed(0.01)
+                            .range(0.10..=0.75),
+                    );
+                });
+
+                let Some(rep) = compute_wing_structural_loads(
+                    &self.doc,
+                    self.active_regime,
+                    &self.structural_cfg,
+                ) else {
+                    ui.colored_label(
+                        Color32::from_rgb(200, 185, 130),
+                        "No lifting-wing NBL strips available to integrate structural beam loads.",
+                    );
+                    return;
+                };
+
+                ui.label(
+                    RichText::new(format!(
+                        "q_inf = {:.1} Pa  |  Root Shear Q_0 = {:.1} N  |  Root Bending M_0 = {:.2} N·m  |  Root Torsion M_t0 = {:.2} N·m",
+                        rep.dynamic_pressure_pa,
+                        rep.root_shear_n,
+                        rep.root_bending_nm,
+                        rep.root_torsion_nm
+                    ))
+                    .small()
+                    .strong()
+                    .color(Color32::from_rgb(138, 224, 178)),
+                );
+                ui.add_space(2.0);
+
+                egui::ScrollArea::both()
+                    .id_salt("kse_structural_table_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Grid::new("kse_structural_table_grid")
+                            .striped(true)
+                            .spacing([12.0, 4.0])
+                            .show(ui, |ui| {
+                                for h in [
+                                    "NBL",
+                                    "Z, m",
+                                    "dZ, m",
+                                    "Chord, m",
+                                    "X_EA, m",
+                                    "q_y, N/m",
+                                    "dF_y, N",
+                                    "Shear Q, N",
+                                    "Bending M, N·m",
+                                    "Torsion M_t, N·m",
+                                ] {
+                                    ui.strong(h);
+                                }
+                                ui.end_row();
+                                for st in &rep.stations {
+                                    ui.monospace(format!("{}", st.strip_id));
+                                    ui.monospace(format!("{:.4}", st.z_m));
+                                    ui.monospace(format!("{:.4}", st.dz_m));
+                                    ui.monospace(format!("{:.4}", st.chord_m));
+                                    ui.monospace(format!("{:.4}", st.x_ea_m));
+                                    ui.monospace(format!("{:+.2}", st.running_load_n_per_m));
+                                    ui.monospace(format!("{:+.2}", st.strip_force_n));
+                                    ui.monospace(format!("{:+.2}", st.shear_n));
+                                    ui.monospace(format!("{:+.3}", st.bending_nm));
+                                    ui.monospace(format!("{:+.4}", st.torsion_nm));
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            }
         }
     }
 
@@ -4607,9 +5183,6 @@ impl KseAeroApp {
                     Some(format!("{stem}.in")),
                     ctx.clone(),
                 );
-            }
-            if ui.button("✨ Load Falcon 3D UAV").clicked() {
-                self.load_falcon_showcase(ctx);
             }
             ui.label(
                 RichText::new("Fixed-column aerodynamic input deck format (I3 / F7.0)")
@@ -4679,8 +5252,7 @@ impl KseAeroApp {
                         self.fit_camera_to_scene();
                     } else if response.clicked_by(egui::PointerButton::Primary)
                         && !self.doc.is_empty()
-                    {
-                        if let Some(pos) = response.interact_pointer_pos() {
+                        && let Some(pos) = response.interact_pointer_pos() {
                             let vp = [rect.min.x, rect.min.y, rect.width(), rect.height()];
                             if let Some((orig, dir)) =
                                 self.camera.unproject_ray([pos.x, pos.y], vp)
@@ -4693,7 +5265,6 @@ impl KseAeroApp {
                                 self.mark_dirty();
                             }
                         }
-                    }
                 }
 
                 self.rebuild_scene_if_needed();
@@ -4841,7 +5412,7 @@ impl KseAeroApp {
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         let demo_btn = egui::Button::new(
-                            RichText::new("✨ Demo 3D Aircraft (Falcon UAV)")
+                            RichText::new("✨ Falcon 3D UAV Showcase")
                                 .strong()
                                 .color(Color32::from_rgb(20, 32, 24)),
                         )
@@ -4849,7 +5420,7 @@ impl KseAeroApp {
                         if ui
                             .add(demo_btn)
                             .on_hover_text(
-                                "Load 5-element Falcon 3D Winglet UAV with Cp contours, isolines, 3D section pressure hedgehog, wake & polars",
+                                "Load 5-element Falcon Winglet UAV with carved +14 deg single-slotted takeoff flaps, dual-element 3D Cp hedgehog, isolines, wake, 3D streamlines & full stability polars",
                             )
                             .clicked()
                         {
@@ -4857,13 +5428,13 @@ impl KseAeroApp {
                         }
 
                         if ui
-                            .button("✈ High-Lift Showcase (Flaps + Ailerons)")
+                            .button("➕ New Parametric 3D Wing")
                             .on_hover_text(
-                                "Load Falcon 3D UAV with carved single-slotted flaps (+28 deg) and differential ailerons (+/-20 deg)",
+                                "Start designing a fresh parametric 3D cambered wing from scratch in 3D Geometry Studio",
                             )
                             .clicked()
                         {
-                            self.load_falcon_high_lift_showcase(ctx);
+                            self.new_parametric_wing(ctx);
                         }
                     });
 
@@ -4924,8 +5495,8 @@ impl KseAeroApp {
         if self.scene_settings.show_node_numbers || self.scene_settings.show_node_values {
             let vp = [rect.min.x, rect.min.y, rect.width(), rect.height()];
             for lbl in &self.built_scene.hud_labels {
-                if let Some([sx, sy]) = self.camera.project_to_screen(lbl.pos, vp) {
-                    if rect.contains(Pos2::new(sx, sy)) {
+                if let Some([sx, sy]) = self.camera.project_to_screen(lbl.pos, vp)
+                    && rect.contains(Pos2::new(sx, sy)) {
                         let txt = match (
                             self.scene_settings.show_node_numbers,
                             self.scene_settings.show_node_values,
@@ -4945,7 +5516,6 @@ impl KseAeroApp {
                             text_col,
                         );
                     }
-                }
             }
         }
 
@@ -5308,11 +5878,10 @@ fn select_default_wing_strip(strips: &[Strip]) -> usize {
 
 fn configure_studio_style(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-        if !prop.iter().any(|name| name == "Hack") {
+    if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional)
+        && !prop.iter().any(|name| name == "Hack") {
             prop.push("Hack".to_owned());
         }
-    }
     ctx.set_fonts(fonts);
 
     let mut visuals = egui::Visuals::dark();

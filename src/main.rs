@@ -37,7 +37,7 @@ fn main() -> eframe::Result<()> {
     let mut initial_tab: Option<BottomTab> = None;
     let mut initial_modal: Option<String> = None;
     let mut png_out: Option<PathBuf> = None;
-    let mut bmp_out: Option<PathBuf> = None;
+    let mut start_demo = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -73,17 +73,19 @@ fn main() -> eframe::Result<()> {
             "--full-window" => {
                 full_window_capture = true;
             }
+            "--demo" => {
+                start_demo = true;
+            }
             "--tab" => {
                 i += 1;
                 if i < args.len() {
                     initial_tab = match args[i].as_str() {
                         "results" | "plots" => Some(BottomTab::Plots),
+                        "geometry" | "geom" => Some(BottomTab::GeometryStudio),
                         "flaps" => Some(BottomTab::Mechanization),
                         "airfoils" => Some(BottomTab::AirfoilStudio),
-                        "regimes" => Some(BottomTab::RegimesAndPhysics),
-                        "editor" => Some(BottomTab::InEditor),
-                        "sections" => Some(BottomTab::SectionSlicer),
-                        "mesh" => Some(BottomTab::SceneAndDiagnostics),
+                        "regimes" | "flight" => Some(BottomTab::RegimesAndPhysics),
+                        "editor" | "mesh" | "scene" => Some(BottomTab::SceneAndInDeck),
                         _ => None,
                     };
                 }
@@ -102,14 +104,6 @@ fn main() -> eframe::Result<()> {
                 }
                 png_out = Some(PathBuf::from(&args[i]));
             }
-            "--bmp" => {
-                i += 1;
-                if i >= args.len() {
-                    eprintln!("error: missing path after --bmp");
-                    process::exit(2);
-                }
-                bmp_out = Some(PathBuf::from(&args[i]));
-            }
             path => {
                 initial_file = Some(PathBuf::from(path));
             }
@@ -122,8 +116,8 @@ fn main() -> eframe::Result<()> {
             eprintln!("error: {e}");
             process::exit(1);
         });
-        if doc.regimes.is_empty() {
-            if let Some(ref inp) = doc.parsed_input {
+        if doc.regimes.is_empty()
+            && let Some(ref inp) = doc.parsed_input {
                 doc.regimes =
                     solve_all_regimes_with_options(inp, &doc.mesh, SolveOptions::default())
                         .unwrap_or_else(|e| {
@@ -131,7 +125,6 @@ fn main() -> eframe::Result<()> {
                             process::exit(1);
                         });
             }
-        }
         println!(
             "KSE Aero headless check OK: '{}' | strips={} | panels={} | regimes={}",
             doc.title,
@@ -153,11 +146,20 @@ fn main() -> eframe::Result<()> {
         let tmp = env::temp_dir();
         Some(GuiSelfTestConfig {
             screenshot_png: png_out.unwrap_or_else(|| tmp.join("kse_aero_selftest.png")),
-            screenshot_bmp: bmp_out.unwrap_or_else(|| tmp.join("kse_aero_selftest.bmp")),
             frames_after_ready: 7,
             full_window_capture,
             initial_tab,
             initial_modal,
+            start_demo,
+        })
+    } else if start_demo {
+        Some(GuiSelfTestConfig {
+            screenshot_png: PathBuf::new(),
+            frames_after_ready: 0,
+            full_window_capture: false,
+            initial_tab,
+            initial_modal,
+            start_demo: true,
         })
     } else {
         None
@@ -180,8 +182,8 @@ fn main() -> eframe::Result<()> {
         native_options,
         Box::new(move |cc| Ok(Box::new(KseAeroApp::new(cc, initial_file, self_test_cfg)))),
     );
-    if let Err(ref err) = run_res {
-        if !self_test_gui {
+    if let Err(ref err) = run_res
+        && !self_test_gui {
             let msg = format!(
                 "KSE Aero could not initialize its 3D graphics window:\n\n{err}\n\n\
                  Please ensure your GPU driver supports OpenGL 2.0+ (in VirtualBox / VMs, enable 3D Acceleration)."
@@ -192,6 +194,5 @@ fn main() -> eframe::Result<()> {
                 .set_description(&msg)
                 .show();
         }
-    }
     run_res
 }

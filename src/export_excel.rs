@@ -12,6 +12,7 @@ use pansym98::model::RegimeSolution;
 use rust_xlsxwriter::{Chart, ChartType, Color, Format, FormatAlign, Workbook};
 
 use crate::io_legacy::StudioDocument;
+use crate::structural::{compute_wing_structural_loads, StructuralLoadConfig};
 
 /// Compute total drag `CX_total` (wind-axis pressure drag + profile/friction drag) and `K = CYV / CX_total`.
 pub fn total_drag_and_ld(
@@ -34,9 +35,20 @@ pub fn total_drag_and_ld(
     (cx_tot, k)
 }
 
-/// Export all solved flight regimes, active-regime spanwise loads, and active-regime
-/// panel pressure table into a multi-sheet `.xlsx` workbook with embedded charts.
+/// Export all solved flight regimes, active-regime spanwise loads, structural wing-beam loads,
+/// and active-regime panel pressure table into a multi-sheet `.xlsx` workbook with embedded charts.
 pub fn export_xlsx(doc: &StudioDocument, active_regime: usize, path: &Path) -> Result<(), String> {
+    export_xlsx_with_structural(doc, active_regime, &StructuralLoadConfig::default(), path)
+}
+
+/// Export multi-sheet `.xlsx` workbook using an explicit [`StructuralLoadConfig`] for the
+/// `Structural_Loads` shear/bending/torsion worksheet.
+pub fn export_xlsx_with_structural(
+    doc: &StudioDocument,
+    active_regime: usize,
+    struct_cfg: &StructuralLoadConfig,
+    path: &Path,
+) -> Result<(), String> {
     if doc.regimes.is_empty() {
         return Err("No solved regimes available for Excel export (run the solver first)".into());
     }
@@ -271,7 +283,92 @@ pub fn export_xlsx(doc: &StudioDocument, active_regime: usize, path: &Path) -> R
     }
 
     // =========================================================================
-    // Sheet 3: Active Regime Panel Pressure & Velocity Table
+    // Sheet 3: Wing Structural Beam Loads (Shear Q_y, Bending M_bend, Torsion M_tors)
+    // =========================================================================
+    if let Some(struct_rep) = compute_wing_structural_loads(doc, active_idx, struct_cfg) {
+        let ws = workbook.add_worksheet();
+        ws.set_name("Structural_Loads")
+            .map_err(|e| e.to_string())?;
+        ws.write_with_format(
+            0,
+            0,
+            format!(
+                "Spanwise Wing Structural Beam Loads — q_inf={:.1} Pa | Root Shear={:.1} N | Root Bending={:.2} N*m | Root Torsion={:.2} N*m",
+                struct_rep.dynamic_pressure_pa,
+                struct_rep.root_shear_n,
+                struct_rep.root_bending_nm,
+                struct_rep.root_torsion_nm,
+            ),
+            &title_fmt,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let cols = [
+            "NBL",
+            "Z_m",
+            "dZ_m",
+            "Chord_m",
+            "X_EA_m",
+            "q_y_N_per_m",
+            "dF_y_N",
+            "Shear_Q_N",
+            "Bending_M_Nm",
+            "Torsion_Mt_Nm",
+        ];
+        for (c, &h) in cols.iter().enumerate() {
+            ws.write_with_format(2, c as u16, h, &hdr_fmt)
+                .map_err(|e| e.to_string())?;
+            ws.set_column_width(c as u16, 13.0)
+                .map_err(|e| e.to_string())?;
+        }
+
+        for (i, st) in struct_rep.stations.iter().enumerate() {
+            let row = 3 + (i as u32);
+            ws.write_number(row, 0, st.strip_id as f64)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 1, st.z_m, &num4)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 2, st.dz_m, &num4)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 3, st.chord_m, &num4)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 4, st.x_ea_m, &num4)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 5, st.running_load_n_per_m, &num4)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 6, st.strip_force_n, &num4)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 7, st.shear_n, &num4)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 8, st.bending_nm, &num4)
+                .map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 9, st.torsion_nm, &num4)
+                .map_err(|e| e.to_string())?;
+        }
+
+        if struct_rep.stations.len() >= 2 {
+            let last_row = 2 + (struct_rep.stations.len() as u32);
+            let mut ch_bm = Chart::new(ChartType::ScatterSmoothWithMarkers);
+            ch_bm.title().set_name("Wing Shear Q(Z) & Bending Moment M_bend(Z)");
+            ch_bm.x_axis().set_name("Span Z, m");
+            ch_bm.y_axis().set_name("Force [N] / Moment [N*m]");
+            ch_bm
+                .add_series()
+                .set_name("Shear Q_y [N]")
+                .set_categories(("Structural_Loads", 3, 1, last_row, 1))
+                .set_values(("Structural_Loads", 3, 7, last_row, 7));
+            ch_bm
+                .add_series()
+                .set_name("Bending M_bend [N*m]")
+                .set_categories(("Structural_Loads", 3, 1, last_row, 1))
+                .set_values(("Structural_Loads", 3, 8, last_row, 8));
+            ws.insert_chart(2, 11, &ch_bm)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+
+    // =========================================================================
+    // Sheet 4: Active Regime Panel Pressure & Velocity Table
     // =========================================================================
     {
         let ws = workbook.add_worksheet();

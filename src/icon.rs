@@ -185,15 +185,14 @@ pub fn downsample_rgba_area(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> V
                 .saturating_add(dx as usize))
             .saturating_mul(4);
 
-            if let Some(dst) = out.get_mut(dst_idx..dst_idx + 4) {
-                if acc_w > 0.0 && acc_a > 1.0e-7 {
+            if let Some(dst) = out.get_mut(dst_idx..dst_idx + 4)
+                && acc_w > 0.0 && acc_a > 1.0e-7 {
                     let out_a = (acc_a / acc_w).clamp(0.0, 1.0);
                     dst[0] = (acc_r / acc_a).round().clamp(0.0, 255.0) as u8;
                     dst[1] = (acc_g / acc_a).round().clamp(0.0, 255.0) as u8;
                     dst[2] = (acc_b / acc_a).round().clamp(0.0, 255.0) as u8;
                     dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
-            }
         }
     }
 
@@ -269,15 +268,14 @@ fn try_register_linux_xdg_desktop() -> Option<()> {
     if let Some(src) = decode_embedded_icon() {
         for (side, path) in [(48_u32, &icon_48_path), (128_u32, &icon_128_path)] {
             let scaled = downsample_rgba_area(&src.rgba, src.width, src.height, side, side);
-            if let Some(png_bytes) = encode_rgba_png(&scaled, side, side) {
-                if fs::read(path)
+            if let Some(png_bytes) = encode_rgba_png(&scaled, side, side)
+                && fs::read(path)
                     .map(|b| b.as_slice() != png_bytes.as_slice())
                     .unwrap_or(true)
                 {
                     let _ = fs::write(path, png_bytes);
                     icons_updated = true;
                 }
-            }
         }
     }
 

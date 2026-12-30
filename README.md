@@ -12,11 +12,10 @@ Designed for aircraft and UAV engineers, researchers, and students, **KSE Aero**
 
 | Engineering Domain | Capabilities in **KSE Aero** |
 | :--- | :--- |
-| **3D Parametric Geometry, 2D Airfoil Studio & High-Lift Design** | • Multi-element 3D aircraft assembly: airfoils, sculpted 3D fuselages, exact 3D wing-fuselage (`ICO`) open-window cutouts, swept/tapered/twisted wings, blended winglets, tails, annular nacelles, and propeller/jet streamtubes<br>• **Interactive `2D Airfoils` Studio:** import/export standard UIUC Selig & Lednicer `.dat` airfoils, generate NACA 4-digit profiles, and edit multi-point contours (`Ctrl+Click`, `Shift+Drag` marquee, `Shift` axis lock, Laplacian fairing, 64-step Undo/Redo) with live 60 FPS 3D aircraft mesh updates<br>• **Interactive `Flaps & Controls` Builder:** cut any spanwise bay `[Z1..Z2%]` and deflect **Plain Flaps, Single-Slotted Flaps (with shroud cove, Venturi slot gap & overlap), Differential Ailerons (`MX` roll), Elevators, Rudders, and Leading-Edge Slats** live in 3D without manual text editing |
-| **3D Panel-Vortex, Free-Wake Rollup & Boundary-Layer Solver** | • Compressible Prandtl-Glauert 3D panel-vortex solver with Kutta trailing-edge enforcement, wing-body bound-vorticity carry-through, ground-effect image plane (`ekR = 1`), 1-click **nonlinear 3D free-vortex wake rollup (`neL = 1`)**, off-body velocity probes, and 3D streamline tracing<br>• Visual **`Regimes & Physics` Tab** with 1-click Alpha polar sweep generator, editable regime table, reference dimensions `(Sk, Bk, Lk, CG)`, and three closure modes: **Viscous Hybrid `BLAYER`**, **Viscous Smooth (`Thwaites / Head`)**, and **Inviscid Potential Flow** |
-| **OpenGL 3.3 Volumetric Visualization** | • Crease-aware **Smooth Gouraud Vertex Normals (`55°`)** + **Blinn-Phong 3D Studio Lighting** revealing true airfoil camber, leading-edge thickness, and fuselage curvature<br>• **15 Surface & Strip Scalar Fields**, 7 built-in scientific & aerodynamic colormaps, interactive **`BORDER` color-stop editor** (`.cfg`), GPU anti-aliased **surface isolines**, monotonic **B&W Grayscale Print Mode**, 3D HUD panel numbers/values, and ray-cast **`Panel Info`** picking |
-| **3D Section Slicer, Overlays & Diagnostics** | • Real-time **`Z / X / Y = const` 3D Cutting Planes** with outward **surface-normal `-Cp` pressure hedgehogs**, 3D pressure envelopes, and synchronized 2D slice charts<br>• **Multi-Object 3D Overlays** with independent 6-DOF `Translate / Rotate / Scale / Mirror` transforms, spatial domain clipping, upper/lower surface filtering, and **Mesh Quality & Duplicate-Node Diagnostics** |
-| **Multi-Run Polar Studio & Reporting** | • **Multi-Run Overlay Comparison (`Pin Current Run`)** across **10 interactive 2D charts** (`CY(alpha)`, `CYV(CX)`, `MZ(alpha)`, `L/D(alpha)`, drag breakdown, `CZ/MX/MY(beta)`, spanwise `CY(Z)` & `Gamma(Z)`, chordwise `-Cp(x/c)`, 2D section cut), 3-way **`Plots | Table | Split`** view inside **`Results`**, and **`Maximize Dock`** (`74%` height)<br>• One-click export to **`1400x860` 2D Chart `.png` figures**, **native Excel `.xlsx` workbooks with embedded scatter charts**, `.csv` / TSV clipboard tables, AutoCAD `3DFACE` `.dxf`, 3- and 4-column `.geo` / `.dat`, `.ou` / `res` aerodynamic reports, `.pel` wakes, and 3D `.png` / `.bmp` / Clipboard renders |
+| **3D Parametric Geometry, 2D Airfoil Studio & High-Lift Design** | • **Visual `3D Geometry` Studio & Blended Winglet Wizard:** create a cambered 3D wing from scratch, edit wing/tail/fin planform sections `(Airfoil NP, X_le, Y_le, Z_le, Chord, Twist Fi)` and panel density `(|NU|, NI)` live at 60 FPS, add lifting surfaces (Wing, H-Tail, V-Fin), and attach smooth 5-station canted blended winglets in one click<br>• **Interactive `2D Airfoils` Studio:** import/export standard UIUC Selig & Lednicer `.dat` airfoils, generate NACA 4-digit profiles, and edit multi-point contours (`Ctrl+Click`, `Shift+Drag` marquee, `Shift` axis lock, Laplacian fairing, 64-step Undo/Redo) with live 60 FPS 3D aircraft mesh updates<br>• **Interactive `Flaps & Controls` Builder:** cut any spanwise bay `[Z1..Z2%]` and deflect **Plain Flaps, Single-Slotted Flaps (with shroud cove, Venturi slot gap & overlap), Differential Ailerons (`MX` roll), Elevators, Rudders, and Leading-Edge Slats** live in 3D without manual text editing |
+| **3D Panel-Vortex, ISA Atmosphere, Wake Rollup & Streamlines** | • Compressible Prandtl-Glauert 3D panel-vortex solver with Kutta trailing-edge enforcement, wing-body bound-vorticity carry-through, ground-effect image plane (`ekR = 1`), 1-click **nonlinear 3D free-vortex wake rollup (`neL = 1`)**, off-body velocity probes, and **1-click 3D streamline rakes (`lnT = 1`)**<br>• Visual **`Flight & Physics` Tab** with built-in **ICAO ISA Standard Atmosphere Calculator** (`H, M/V -> ρ, a, q_inf, Re`), **4-axis sweep generator** (`α`, `β`, `M` with auto-ISA `Re`, `H_ekr`), editable regime table, reference dimensions `(Sk, Bk, Lk, CG)`, and three closure modes: **Viscous Hybrid `BLAYER`**, **Viscous Smooth (`Thwaites / Head`)**, and **Inviscid Potential Flow** |
+| **OpenGL 3.3 Volumetric Visualization & 3D Section Slicer** | • Crease-aware **Smooth Gouraud Vertex Normals (`55°`)** + **Blinn-Phong 3D Studio Lighting** revealing true airfoil camber, leading-edge thickness, and fuselage curvature<br>• **15 Surface & Strip Scalar Fields**, 7 built-in scientific & aerodynamic colormaps, interactive **`BORDER` color-stop editor** (`.cfg`), GPU anti-aliased **surface isolines**, monotonic **B&W Grayscale Print Mode**, 3D HUD panel numbers/values, and ray-cast **`Panel Info`** picking<br>• Synchronized **`Z / X / Y = const` 3D Cutting Planes** with outward **surface-normal `-Cp` pressure hedgehogs** and inline sliders directly alongside the 3D viewport and 2D slice chart |
+| **Static Stability, Structural Wing Loads & CAE Exports** | • **Instant Static Stability & Live CG Slider:** computes lift slope `dCY/dα`, neutral point `X_F`, static margin `% MAC`, longitudinal trim `(α_trim, CY_trim)`, `K_max`, lateral derivatives `(CZ_β, MX_β, MY_β)`, and re-projects `MZ(α)` live in `<0.1 ms` as you drag `CG Xc` without re-solving<br>• **Spanwise Structural Beam Integrator:** converts `NBL` strip loads into physical running load `q_y(z)` [N/m], shear `Q_y(z)` [N], bending moment `M_bend(z)` [N·m], and torsion `M_tors(z)` [N·m] about a chosen spar elastic axis `x_EA/c`<br>• **Multi-Run Polar Studio & CAD/FEA Exports:** 13 interactive 2D charts (`α`, `β`, `M`, `H_ekr`, spanwise, structural, chordwise, 3D section), 3-way **`Global Polar | Strip Loads (NBL) | Structural Loads`** table, native **Excel `.xlsx`** (4 sheets + embedded charts), **binary `.STL`** 3D CAD surface, **ANSYS `External Data` Pressure `.CSV` (Pa)**, AutoCAD `.DXF`, `.ou` / `res`, `.geo` / `.dat`, `.pel`, and `.PNG` / Clipboard renders |
 
 ---
 
@@ -40,7 +39,7 @@ flowchart LR
     subgraph Output["3. Visualization & Engineering Outputs"]
         C1["OpenGL 3.3 3D Viewport\n(Gouraud Shading, Isolines, Cp Hedgehog, Overlays)"]
         C2["Multi-Mach 2D Polar Studio\n& Spanwise / Chordwise Charts"]
-        C3["Exports: .xlsx, .csv, TSV, .in,\n.ou, res, .geo, .dat, .dxf, .pel, .png, .bmp"]
+        C3["Exports: .xlsx, .csv, TSV, .stl, ANSYS .csv,\n.in, .ou, res, .geo, .dat, .dxf, .pel, .png"]
     end
 
     A1 --> A4
@@ -80,9 +79,9 @@ flowchart LR
 
 When launched without command-line arguments, **KSE Aero** opens a clean empty 3D workspace with a centered Quick-Start Welcome Card:
 
-1. **Try the Built-In 3D Showcases Immediately:**
-   - Click **`Demo 3D Aircraft (Falcon UAV)`** (on the Welcome Card or **`File -> Demo Models`**) to load and solve the 5-element **Falcon 3D Winglet UAV** complete with surface `Cp` contours, isolines, a mid-wing 3D pressure hedgehog, vortex wake sheets, and an 8-regime polar sweep.
-   - Click **`High-Lift Showcase (Flaps + Ailerons)`** to load the Falcon 3D UAV with dynamically carved **Inboard Single-Slotted Flaps (`+28°`)** and **Outboard Differential Ailerons (`+/-20°`)** overlaid against the clean baseline wireframe.
+1. **Launch the Flagship Showcase or Start from Scratch:**
+   - Click **`Falcon 3D UAV Showcase`** (on the Welcome Card or **`File -> Falcon 3D UAV Showcase`**) to load and solve the 5-element **Falcon 3D Winglet UAV** (sculpted fuselage with `ICO` cutout, supercritical main wing, 5-station blended canted winglet, horizontal tail, and vertical fin) with carved `+14°` single-slotted takeoff flaps (reversible to clean in 1 click), 18 GPU `Cp` isolines, a dual-element 3D cutting-plane pressure hedgehog, vortex wake sheets, 3D wingtip streamlines (`lnT`), and an 8-regime polar with live stability & CG readout.
+   - Click **`New Parametric 3D Wing`** (on the Welcome Card or **`File -> New Parametric 3D Wing`**) to create a clean cambered 3D wing from scratch inside the **`3D Geometry`** studio and edit its planform, panel density, or winglets live at 60 FPS.
 2. **Open Your Own Files:**
    - Click **`Open...` (`Ctrl+O`)** to use the non-blocking system file dialog, **`File -> Built-in File Browser...` (`Ctrl+Shift+O`)** for the cross-platform File Browser (with quick directory bookmarks, extension filters, and recent-folder navigation), or **drag and drop** any `.in`, `.ou`, `.geo`, `.dat`, `.3dr`, `.3do`, or `.cfg` file directly onto the 3D viewport.
    - Both **UTF-8** and **Windows-1251** text encodings are recognized automatically.
@@ -171,19 +170,19 @@ Open **`2D Airfoils`** in the bottom dock (or **`Tools -> 2D Airfoil Studio (.da
   - Choose any of the **15 aerodynamic scalar fields** (pressure `Cp`, suction `-Cp`, incompressible `1 - |V|^2`, speed `|V|`, velocity components `U/V/W`, residual `Vn`, strip lift/normal/circulation/center-of-pressure, imported `.geo/.dat` values, or `Element Color`).
   - Switch between **7 built-in palettes** (`Classic Red-Blue`, `High Suction -6..+1`, `Classic 16-Band`, `Classic Thermal`, `Coolwarm`, `Turbo`, `Viridis`); diverging pressure palettes strictly anchor `0.0` to pure white `[255, 255, 255]` even on asymmetric `[Min .. Max]` intervals.
   - Enable **`Isolines`** (with `4..40` anti-aliased GPU shader contour levels), **`Stepped`** discrete bands, **`Invert`**, or **`B&W`** monotonic grayscale mode for monochrome publications, and customize/save exact `(Value, RGB)` threshold stops via **`BORDER`** (or **`Palette -> Edit Color Table (BORDER)...`**).
-- **3D Cross-Section Slicer & Normal Pressure Hedgehog (`3D Section` Toolbar Toggle / `3D Sections` Tab):**
-  - Slice the entire 3D aircraft by any spanwise **`Z = const`**, axial **`X = const`**, or waterline **`Y = const`** plane.
-  - Inspect the 3D intersection contour together with **3D outward surface-normal `-Cp` pressure vectors and outer envelope curves** (revealing leading-edge suction peaks, upper/lower lifting loops, and dual main-wing + slotted-flap pressure distributions), and click **`Open 2D Section Chart`** for the synchronized 2D plot.
+- **3D Cross-Section Slicer & Normal Pressure Hedgehog (`3D Section` Toolbar Toggle & Inline Slicer):**
+  - Slice the entire 3D aircraft by any spanwise **`Z = const`**, axial **`X = const`**, or waterline **`Y = const`** plane using the live inline controls in the left sidebar or directly above the synchronized 2D **`3D Section Cut`** chart inside **`Results`**.
+  - Inspect the 3D intersection contour together with **3D outward surface-normal `-Cp` pressure vectors and outer envelope curves** (revealing leading-edge suction peaks, upper/lower lifting loops, and dual main-wing + slotted-flap pressure distributions).
 
 ---
 
-### 6. Multi-Object Overlays, Spatial Filtering & Mesh Quality Diagnostics
+### 6. Multi-Object Overlays, Spatial Filtering, Mesh Quality & Raw `.in` Deck
 
-Open **`Mesh & Overlays`** in the bottom dock (or via **`Tools`**):
+Open **`Scene & .in Deck`** in the bottom dock (or via **`Tools`**) and switch cleanly between its three sub-views:
 
-- **Mesh Quality & Duplicate-Node Inspector:** run a configurable tolerance scan (`epsilon`, default `1e-4 m`) to detect near-duplicate micro-gap vertices, collapsed edges, zero-area panels, and warped (`> 25°`) quadrilaterals, highlighting suspect nodes directly in 3D.
-- **Spatial Domain Filter & Scalar Mesh Export:** clip active visualization and 4-column `.geo` / `.dat` scalar exports to **`All Surfaces`**, **`Upper Surface Only`**, or **`Lower Surface Only`** within any planform window `[Xmin..Xmax] x [Zmin..Zmax]`.
-- **Scene Objects & 6-DOF Transforms:** overlay multiple `.in`, `.ou`, `.geo`, `.dat`, `.3dr`, or `.3do` models (**`File -> Add Overlay Geometry...`** or **`Add .geo/.in`**) with independent `Move / Rotate / Scale / Mirror (XY, XZ, YZ)` transformations and wireframe/solid toggles.
+- **`Overlays & Spatial Filter`:** clip visualization and 4-column `.geo` / `.dat` scalar exports to **`All Surfaces`**, **`Upper Surface Only`**, or **`Lower Surface Only`** within `[Xmin..Xmax] x [Zmin..Zmax]`, and overlay multiple `.in`, `.ou`, `.geo`, `.dat`, `.3dr`, or `.3do` models with independent 6-DOF `Move / Rotate / Scale / Mirror` transforms.
+- **`Mesh Quality`:** run a configurable tolerance scan (`epsilon`, default `1e-4 m`) to detect near-duplicate micro-gap vertices, collapsed edges, zero-area panels, and warped (`> 25°`) quadrilaterals, highlighting suspect nodes directly in 3D.
+- **`Raw .in Deck`:** inspect or manually edit the synchronized fixed-column `I3` / `F7.0` input deck with live 3D preview.
 
 ---
 
@@ -195,7 +194,7 @@ Open **`Mesh & Overlays`** in the bottom dock (or via **`Tools`**):
   - Click **`Pin Current Run`** (with an optional custom label such as `Clean`, `Slotted Flap +28 deg`, or `Custom Airfoil`) to snapshot the active solver run. Check or uncheck pinned runs to overlay dashed comparison curves across all **6 Global Polar Views** (`CY(alpha)`, `CYV(CX_total)`, `MZ(alpha)`, `K = L/D(alpha)`, `CX(alpha)` drag breakdown, `CZ / MX / MY(beta)`) and **Local Distribution Views** (spanwise `CY(Z)`, circulation `Gamma(Z)`, and chordwise `-Cp(x/c)`).
   - Switch smoothly between **`Plots`**, **`Table`** (18-column sortable/clickable aerodynamic polar table with TSV clipboard copy), and **`Split`** (side-by-side Polar chart + Table) without losing active regime selection, or click **`Maximize`** (`Restore`) on the right edge of the bottom dock header to expand the dock to `74%` of window height.
   - Click **`PNG...`** above either the Polar or Local chart to export a publication-grade **`1400x860` anti-aliased 2D chart `.png` figure** with full multi-run legends.
-- **`Export` Menu:** export native multi-sheet **Excel Workbooks (`.xlsx`)** with embedded Excel XY scatter charts, **`.csv`** polar tables, full **`.ou`** reports, **`res`** summaries, **`.geo` / `.dat`** 3D geometry & scalar meshes, **AutoCAD `3DFACE` (`.dxf`)** CAD meshes, **`.pel`** vortex wake ribbons, and **`.png` / `.bmp` / Clipboard (`Ctrl+Shift+C`)** 3D renders.
+- **`Export` Menu:** export native 4-sheet **Excel Workbooks (`.xlsx`)** (`Polar`, `Strip_Loads`, `Structural_Loads`, `Panel_Cp`) with embedded Excel XY scatter charts, **`.csv`** polar tables, **binary `.STL`** 3D CAD surface meshes (Siemens NX / SolidWorks / ANSYS SpaceClaim), **ANSYS `External Data` surface-pressure `.CSV` (Pa)**, full **`.ou`** reports (including both `NBL` strip tables and viscous iteration history), **`res`** summaries, **`.geo` / `.dat`** 3D geometry & scalar meshes, **AutoCAD `3DFACE` (`.dxf`)**, **`.pel`** vortex wake ribbons, and **`.png` / Clipboard (`Ctrl+Shift+C`)** 3D renders.
 
 ---
 
@@ -234,12 +233,13 @@ Open **`Mesh & Overlays`** in the bottom dock (or via **`Tools`**):
 | **Import & Export** | **`.cfg`** | `BORDER` colormap threshold & hexadecimal RGB palette file |
 | **Import** | **`.3dr`** | Multi-block 3D quadrilateral surface mesh and polylines |
 | **Import** | **`.3do`** | 3D geometric primitives (`<Polyline 3D>` and `<Polygon 3D>` blocks) |
-| **Export** | **`.xlsx`** | Multi-sheet native Excel workbook with formatted polar tables, strip loading tables, and embedded Excel XY scatter charts |
-| **Export** | **`.csv` / TSV** | Comma-separated polar file or tab-separated clipboard table |
+| **Export** | **`.xlsx`** | 4-sheet native Excel workbook (`Polar`, 21-column `Strip_Loads`, `Structural_Loads`, `Panel_Cp`) with embedded Excel XY scatter charts |
+| **Export** | **`.stl`** | Binary 3D CAD triangulated surface mesh (honoring symmetry mirror) for Siemens NX, SolidWorks, ANSYS SpaceClaim, and 3D slicers |
+| **Export** | **`.csv` / TSV** | Polar CSV, ANSYS Mechanical `External Data` surface-pressure CSV (`X, Y, Z, Pressure_Pa`), or 1-click Excel TSV clipboard tables |
 | **Export** | **`res`** | Compact multi-regime aerodynamic polar summary table |
 | **Export** | **`.dxf`** | Standard AutoCAD `3DFACE` 3D surface mesh for CAD / CAE import |
 | **Export** | **`.pel`** | Relaxed 3D nonlinear free-vortex wake sheet geometry |
-| **Export** | **`.png` / `.bmp`** | Direct OpenGL framebuffer 3D render (plus `Ctrl+Shift+C` OS Clipboard image copy) |
+| **Export** | **`.png`** | Direct OpenGL framebuffer 3D render and `1400x860` 2D chart figures (plus `Ctrl+Shift+C` OS Clipboard image copy) |
 
 ---
 
@@ -283,7 +283,7 @@ Download the latest standalone archive from the [GitHub Releases](https://github
 
 ### Build Release Binary
 
-Requires Rust stable (`1.89+`) and standard system OpenGL 3.3 / windowing libraries on Linux (`libGL`, `libxkbcommon`, X11 or Wayland; zero extra packages needed on Windows or macOS):
+Requires Rust stable (`1.95+`, Edition `2024`) and standard system OpenGL 3.3 / windowing libraries on Linux (`libGL`, `libxkbcommon`, X11 or Wayland; zero extra packages needed on Windows or macOS):
 
 ```bash
 git clone https://github.com/kse26-ua/kse-aero.git

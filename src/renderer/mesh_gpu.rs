@@ -535,17 +535,15 @@ pub fn build_scene_buffers_full(
             push_line(&mut line_verts, ctr, tip, [0.95, 0.45, 0.85, 0.9]);
         }
 
-        if settings.show_velocities {
-            if let Some(sol) = doc.regimes.get(regime_idx) {
-                if let Some(pf) = sol.panel_flows.get(p_idx) {
+        if settings.show_velocities
+            && let Some(sol) = doc.regimes.get(regime_idx)
+                && let Some(pf) = sol.panel_flows.get(p_idx) {
                     let v = v3f(doc.base_transform.apply_normal(pf.velocity));
                     let v_mag = pf.velocity.norm() as f32;
                     let scale = char_len * 0.9 * v_mag;
                     let tip = add3(ctr, [v[0] * scale, v[1] * scale, v[2] * scale]);
                     push_line(&mut line_verts, ctr, tip, [0.20, 0.95, 0.65, 0.92]);
                 }
-            }
-        }
     }
 
     // Document 3D polylines (e.g. from .3do primitives)
@@ -789,8 +787,8 @@ pub fn build_scene_buffers_full(
     }
 
     // 3D Cross-Section Slicer & Normal Pressure Hedgehog
-    if let Some((slicer, cut)) = section_overlay {
-        if slicer.enabled {
+    if let Some((slicer, cut)) = section_overlay
+        && slicer.enabled {
             let ref_chord = if doc.mesh.ref_dims.ref_chord > 0.02 {
                 doc.mesh.ref_dims.ref_chord as f32
             } else {
@@ -806,7 +804,6 @@ pub fn build_scene_buffers_full(
                 dark_bg,
             );
         }
-    }
 
     // Mesh Diagnostics suspect/duplicate node 3D crosshairs
     if !diagnostic_points.is_empty() {
@@ -1215,15 +1212,14 @@ fn compute_welded_gouraud_attributes(
                         ny += nb_n[1];
                         nz += nb_n[2];
                     }
-                    if let Some(sc) = panel_scalars {
-                        if d >= SCALAR_CREASE_COS {
+                    if let Some(sc) = panel_scalars
+                        && d >= SCALAR_CREASE_COS {
                             let sv = sc.get(nb_idx).copied().unwrap_or(base_s);
                             if sv.is_finite() {
                                 s_acc += sv;
                                 s_cnt += 1;
                             }
                         }
-                    }
                 }
 
                 let len = (nx * nx + ny * ny + nz * nz).sqrt();

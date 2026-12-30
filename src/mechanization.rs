@@ -1700,12 +1700,11 @@ fn serialize_wing_card(out: &mut String, w: &WingElement, sign: i32) -> Result<(
             tf,
         )?;
     }
-    if let Some(ref sf) = w.span_fractions {
-        if !sf.is_empty() {
+    if let Some(ref sf) = w.span_fractions
+        && !sf.is_empty() {
             out.push_str("<nZ%  ><     ><     ><     ><     ><     ><     ><     ><     ><     >\n");
             push_f7_vec(out, &format!("{w_lbl} span_fractions"), sf)?;
         }
-    }
     Ok(())
 }
 

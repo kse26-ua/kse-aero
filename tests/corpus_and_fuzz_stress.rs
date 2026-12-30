@@ -103,11 +103,10 @@ fn collect_files_recursive(root: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
         let p = entry.path();
         if p.is_dir() {
             collect_files_recursive(&p, exts, out);
-        } else if let Some(ext) = p.extension().and_then(|s| s.to_str()) {
-            if exts.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+        } else if let Some(ext) = p.extension().and_then(|s| s.to_str())
+            && exts.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
                 out.push(p);
             }
-        }
     }
 }
 

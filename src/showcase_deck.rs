@@ -1,11 +1,12 @@
-//! Built-in flagship 3D aircraft showcase deck (**Falcon 3D Supercritical UAV**):
+//! Built-in flagship 3D aircraft showcase deck (**Falcon 3D Winglet UAV**):
 //! sculpted 3D fuselage with exact `ICO = 1` wing-root open-window cutout, forward-swept
-//! NASA/Langley `LS(1)-0413 (GA(W)-2)` supercritical main wing, `NACA 0012` horizontal
-//! stabilizer, and vertical tail fin across an 8-regime aerodynamic polar (`alpha = -4..+10 deg`).
+//! NASA/Langley `LS(1)-0413 (GA(W)-2)` supercritical main wing, 5-station blended canted
+//! winglet, `NACA 0012` horizontal stabilizer, and vertical tail fin across an 8-regime
+//! aerodynamic polar (`alpha = -4..+10 deg`).
 
-/// Complete 4-element **Falcon 3D Supercritical UAV** input deck for 1-click interactive demonstrations.
+/// Complete 5-element **Falcon 3D Winglet UAV** input deck for the flagship interactive showcase.
 pub const FALCON_SHOWCASE_DECK: &str = "\
-KSE Aero Showcase - Falcon 3D Supercritical UAV (LS(1)-0413)
+KSE Aero Showcase - Falcon 3D Winglet UAV (LS(1)-0413)
 suMekRprNchRreGplVreAitRdsGgrFneLlnTprHviS
   1  0  1 -1  8  0  1  0  0  1  0  0  0  1
 <Sk   >< Bk  >< Lk  >< Xc  >< Yc  >< Zc  >< rvr >< dp  >< xend>< Smid><dAlfk><Cx0  >
@@ -96,7 +97,7 @@ DX     DY     DZ     X      Y      Z      FX     FY     FZ
 < z%  ><     ><     ><     ><     ><     ><     ><     ><     ><     >
  0.000  0.200  0.400  0.600  0.800  1.000
 Main Supercritical Wing
- -4  2  0  2-21  1 16  0  0  0  0  1  0  1  1  0  0
+  4  2  0  2-21  1 16  0  0  0  0  1  0  1  1  0  0
  NE IT IB NS NU II NI UI NL IC IM IP IME ICO NCOE
 < NP  >< Xm  >< Ym  >< Zm  ><Ch m >< Fi  >
   1      0.458  0.120  0.000  0.490  2.450
@@ -107,6 +108,19 @@ DX     DY     DZ     X      Y      Z      FX     FY     FZ
 < z%  ><     ><     ><     ><     ><     ><     ><     ><     ><     >
  0.000  0.072  0.150  0.250  0.350  0.450  0.550  0.650  0.750  0.800
  0.850  0.900  0.925  0.950  0.975  1.000
+Blended Canted Winglet
+ -5  2  0  5-17  0  0  0  0  0  0  0  0  0  0  0  0
+ NE IT IB NS NU II NI UI NL IC IM IP IME ICO NCOE
+< NP  >< Xm  >< Ym  >< Zm  ><Ch m >< Fi  >
+ -1      0.201  0.120  1.760  0.432  1.600
+
+ -1      0.238  0.198  1.798  0.372  1.200
+
+ -1      0.285  0.288  1.830  0.310  0.800
+
+ -1      0.342  0.382  1.860  0.250  0.400
+
+ -2      0.405  0.480  1.885  0.195  0.000
 ANGPEL
   0.    2.25    0.0    0.
 KRIGHTS
@@ -139,8 +153,8 @@ mod tests {
     fn falcon_showcase_deck_parses_and_solves_nonsingular_polar() {
         let doc = StudioDocument::from_in_str(FALCON_SHOWCASE_DECK, None)
             .expect("FALCON_SHOWCASE_DECK must parse cleanly");
-        assert_eq!(doc.elements.len(), 4);
-        assert!(doc.mesh.panels.len() > 1400);
+        assert_eq!(doc.elements.len(), 5);
+        assert!(doc.mesh.panels.len() > 1500);
 
         let inp = doc.parsed_input.expect("parsed input");
         let sols = solve_all_regimes_with_options(&inp, &doc.mesh, SolveOptions::default())

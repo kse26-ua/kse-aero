@@ -19,7 +19,7 @@ use kse_aero::io_legacy::{
     write_scalar_geo_file, DocumentSource, ScalarField, SpatialFilter, StudioDocument,
     SurfaceSideFilter, Transform3D,
 };
-use kse_aero::renderer::gl_viewport::{write_rgba_bmp24, write_rgba_png};
+use kse_aero::renderer::gl_viewport::write_rgba_png;
 use kse_aero::renderer::mesh_gpu::{
     build_scene_buffers_full, compute_mesh_bounds, pick_panel, SceneSettings,
 };
@@ -133,7 +133,7 @@ fn full_studio_pipeline_solve_all_15_fields_section_overlays_and_excel() {
     let hit_p = pick_panel(&doc, &settings, orig_p, dir_p).expect("hit port");
     assert!(hit_p.mirrored_side);
 
-    // Export native .xlsx, .csv, TSV, 4-column scalar .dat (with upper-surface filter), .png, and .bmp
+    // Export native .xlsx, .csv, TSV, 4-column scalar .dat (with upper-surface filter), and .png
     let tmp_dir = std::env::temp_dir().join(format!("kse_aero_ent_{}", std::process::id()));
     fs::create_dir_all(&tmp_dir).expect("temp dir");
 
@@ -141,7 +141,6 @@ fn full_studio_pipeline_solve_all_15_fields_section_overlays_and_excel() {
     let csv_path = tmp_dir.join("demo_polar.csv");
     let dat_path = tmp_dir.join("wing_cp_upper.dat");
     let png_path = tmp_dir.join("snap.png");
-    let bmp_path = tmp_dir.join("snap.bmp");
 
     export_xlsx(&doc, 5, &xlsx_path).expect("xlsx");
     export_polar_csv(&doc, &csv_path).expect("csv");
@@ -186,8 +185,7 @@ fn full_studio_pipeline_solve_all_15_fields_section_overlays_and_excel() {
 
     let dummy_rgba = vec![180_u8; 16 * 12 * 4];
     write_rgba_png(&png_path, 16, 12, &dummy_rgba).expect("png");
-    write_rgba_bmp24(&bmp_path, 16, 12, &dummy_rgba).expect("bmp");
-    assert_eq!(&fs::read(&bmp_path).unwrap()[..2], b"BM");
+    assert_eq!(&fs::read(&png_path).unwrap()[..4], b"\x89PNG");
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }

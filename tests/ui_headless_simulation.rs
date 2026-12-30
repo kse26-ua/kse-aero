@@ -76,17 +76,16 @@ fn headless_egui_drives_all_tabs_modals_palettes_and_dialog_outcomes_without_pan
     app.active_regime = 4;
     app.mark_dirty();
 
-    // 1. Cycle through every bottom dock tab (all 7 tabs, both normal and maximized dock height)
+    // 1. Cycle through every bottom dock tab (all 6 unified tabs, both normal and maximized dock height)
     for maximized in [false, true, false] {
         app.dock_maximized = maximized;
         for tab in [
             BottomTab::Plots,
+            BottomTab::GeometryStudio,
             BottomTab::Mechanization,
             BottomTab::AirfoilStudio,
             BottomTab::RegimesAndPhysics,
-            BottomTab::InEditor,
-            BottomTab::SectionSlicer,
-            BottomTab::SceneAndDiagnostics,
+            BottomTab::SceneAndInDeck,
         ] {
             app.bottom_tab = tab;
             pump_frames(&mut app, &ctx, 2);
@@ -419,12 +418,11 @@ fn all_tabs_and_modals_fit_at_150pct_laptop_and_desktop_sizes() {
             app.dock_maximized = maximized;
             for tab in [
                 BottomTab::Plots,
+                BottomTab::GeometryStudio,
                 BottomTab::Mechanization,
                 BottomTab::AirfoilStudio,
                 BottomTab::RegimesAndPhysics,
-                BottomTab::InEditor,
-                BottomTab::SectionSlicer,
-                BottomTab::SceneAndDiagnostics,
+                BottomTab::SceneAndInDeck,
             ] {
                 app.bottom_tab = tab;
                 pump_frames_sized(&mut app, &ctx, 2, screen_size);
@@ -469,8 +467,8 @@ fn all_tabs_and_modals_fit_at_150pct_laptop_and_desktop_sizes() {
             let mut checked_any = false;
             ctx.memory(|mem| {
                 for id in mem.layer_ids() {
-                    if id.order == egui::Order::Middle {
-                        if let Some(rect) = mem.area_rect(id.id) {
+                    if id.order == egui::Order::Middle
+                        && let Some(rect) = mem.area_rect(id.id) {
                             checked_any = true;
                             assert!(
                                 rect.width() <= screen_rect.width() + 2.0
@@ -480,7 +478,6 @@ fn all_tabs_and_modals_fit_at_150pct_laptop_and_desktop_sizes() {
                                 screen_rect.size()
                             );
                         }
-                    }
                 }
             });
             assert!(

@@ -37,10 +37,11 @@ pub enum DialogIntent {
     ExportGeo,
     ExportScalarGeo,
     ExportDxf,
+    ExportStl,
+    ExportAnsysCsv,
     ExportPel,
     SaveChartPng,
     SaveScreenshotPng,
-    SaveScreenshotBmp,
 }
 
 impl DialogIntent {
@@ -74,10 +75,11 @@ impl DialogIntent {
             DialogIntent::ExportGeo => "Export 3D Panel Mesh (.geo)",
             DialogIntent::ExportScalarGeo => "Export 3D Scalar Mesh (.geo / .dat)",
             DialogIntent::ExportDxf => "Export 3D CAD Mesh (.dxf)",
+            DialogIntent::ExportStl => "Export 3D Binary CAD Surface (.stl)",
+            DialogIntent::ExportAnsysCsv => "Export ANSYS Aerodynamic Pressure Loads (.csv)",
             DialogIntent::ExportPel => "Export Relaxed Wake (.pel)",
             DialogIntent::SaveChartPng => "Save 2D Aerodynamic Chart (.png)",
             DialogIntent::SaveScreenshotPng => "Save 3D Viewport Image (.png)",
-            DialogIntent::SaveScreenshotBmp => "Save 3D Viewport Bitmap (.bmp)",
         }
     }
 
@@ -109,10 +111,11 @@ impl DialogIntent {
             DialogIntent::ExportGeo => ("3D Panel Mesh (.geo)", &["geo"]),
             DialogIntent::ExportScalarGeo => ("3D Scalar Mesh (.geo, .dat)", &["geo", "dat"]),
             DialogIntent::ExportDxf => ("AutoCAD 3DFACE (.dxf)", &["dxf"]),
+            DialogIntent::ExportStl => ("3D CAD Surface (.stl)", &["stl"]),
+            DialogIntent::ExportAnsysCsv => ("ANSYS Pressure CSV (.csv)", &["csv"]),
             DialogIntent::ExportPel => ("Relaxed Wake (.pel)", &["pel"]),
             DialogIntent::SaveChartPng => ("PNG Chart (.png)", &["png"]),
             DialogIntent::SaveScreenshotPng => ("PNG Image (.png)", &["png"]),
-            DialogIntent::SaveScreenshotBmp => ("BMP Bitmap (.bmp)", &["bmp"]),
         }
     }
 
@@ -131,9 +134,10 @@ impl DialogIntent {
             DialogIntent::ExportRes => Some("res"),
             DialogIntent::ExportGeo | DialogIntent::ExportScalarGeo => Some("geo"),
             DialogIntent::ExportDxf => Some("dxf"),
+            DialogIntent::ExportStl => Some("stl"),
+            DialogIntent::ExportAnsysCsv => Some("csv"),
             DialogIntent::ExportPel => Some("pel"),
             DialogIntent::SaveChartPng | DialogIntent::SaveScreenshotPng => Some("png"),
-            DialogIntent::SaveScreenshotBmp => Some("bmp"),
         }
     }
 }
@@ -188,11 +192,10 @@ impl FileDialogService {
 
     /// Record a successfully opened/saved path into `last_dir` and `recent_files`.
     pub fn remember_path(&mut self, path: &Path) {
-        if let Some(parent) = path.parent() {
-            if parent.is_dir() {
+        if let Some(parent) = path.parent()
+            && parent.is_dir() {
                 self.last_dir = parent.to_path_buf();
             }
-        }
         let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         self.recent_files.retain(|p| p != &canonical);
         self.recent_files.insert(0, canonical);
@@ -229,11 +232,10 @@ impl FileDialogService {
                 if !exts.is_empty() {
                     dlg = dlg.add_filter(filter_label, &exts);
                 }
-                if let Some(ref name) = suggested_name {
-                    if !name.is_empty() {
+                if let Some(ref name) = suggested_name
+                    && !name.is_empty() {
                         dlg = dlg.set_file_name(name);
                     }
-                }
                 if is_save {
                     dlg.save_file()
                 } else {
@@ -487,11 +489,10 @@ impl InAppFileBrowser {
                     .show_inside(ui, |ui| {
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
-                            if ui.button("⬆ Up").clicked() {
-                                if let Some(parent) = self.current_dir.parent().map(Path::to_path_buf) {
+                            if ui.button("⬆ Up").clicked()
+                                && let Some(parent) = self.current_dir.parent().map(Path::to_path_buf) {
                                     nav_target = Some(parent);
                                 }
-                            }
                             if ui.button("↻").on_hover_text("Refresh file list").clicked() {
                                 self.refresh_entries();
                             }
@@ -556,19 +557,17 @@ impl InAppFileBrowser {
                             if ui.button(RichText::new(action_text).strong()).clicked()
                                 || enter_submit
                             {
-                                if let Some(ref sel) = self.selected_path {
-                                    if sel.is_dir() && self.file_name_input.trim().is_empty() {
+                                if let Some(ref sel) = self.selected_path
+                                    && sel.is_dir() && self.file_name_input.trim().is_empty() {
                                         nav_target = Some(sel.clone());
                                     }
-                                }
                                 let trimmed = self.file_name_input.trim();
                                 if nav_target.is_none() && !trimmed.is_empty() {
                                     let mut target = self.current_dir.join(trimmed);
-                                    if is_save && target.extension().is_none() {
-                                        if let Some(ext) = self.intent.default_extension() {
+                                    if is_save && target.extension().is_none()
+                                        && let Some(ext) = self.intent.default_extension() {
                                             target.set_extension(ext);
                                         }
-                                    }
                                     if !is_save && target.is_dir() {
                                         nav_target = Some(target);
                                     } else if is_save || target.is_file() {
@@ -729,11 +728,10 @@ fn quick_bookmarks() -> Vec<(String, PathBuf)> {
         out.push(("📌 Current Folder".into(), cwd.clone()));
         probe_roots.push(cwd);
     }
-    if let Ok(exe) = env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
+    if let Ok(exe) = env::current_exe()
+        && let Some(exe_dir) = exe.parent() {
             probe_roots.push(exe_dir.to_path_buf());
         }
-    }
 
     for root in &probe_roots {
         let mut cur = root.as_path();
@@ -866,11 +864,11 @@ mod tests {
         // non-Tokio OS thread must initialize async-io cleanly and NEVER panic.
         let handle = thread::spawn(|| {
             catch_unwind(AssertUnwindSafe(|| {
-                let mut fut = Box::pin(
+                let mut fut = std::pin::pin!(
                     rfd::AsyncFileDialog::new()
                         .set_title("KSE Aero Portal Smoke Test")
                         .add_filter("Pansym", &["in", "ou", "geo"])
-                        .pick_file(),
+                        .pick_file()
                 );
                 let waker = unsafe { Waker::from_raw(noop_raw_waker()) };
                 let mut cx = Context::from_waker(&waker);

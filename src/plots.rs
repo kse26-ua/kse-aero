@@ -8,10 +8,12 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use egui_plot::{Legend, Line, LineStyle, MarkerShape, Plot, PlotPoints, Points};
 use pansym98::model::{Panel, RegimeSolution, Strip};
 
-use crate::analysis::{SectionCutResult, SectionSlicerConfig};
+use crate::analysis::{SectionAxis, SectionCutResult, SectionSlicerConfig};
 use crate::chart_png::ChartSeries2D;
 use crate::export_excel::total_drag_and_ld;
 use crate::io_legacy::{ScalarField, StudioDocument};
+use crate::stability::{StabilityClass, StabilityReport};
+use crate::structural::{compute_wing_structural_loads, StructuralLoadConfig};
 
 /// Selectable polar chart curve in the left chart pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,14 +73,16 @@ pub enum LocalChartKind {
     ChordwiseCp,
     SpanwiseLift,
     SpanwiseCirculation,
+    StructuralShearBending,
     SectionCut3D,
 }
 
 impl LocalChartKind {
-    pub const ALL: [LocalChartKind; 4] = [
+    pub const ALL: [LocalChartKind; 5] = [
         LocalChartKind::ChordwiseCp,
         LocalChartKind::SpanwiseLift,
         LocalChartKind::SpanwiseCirculation,
+        LocalChartKind::StructuralShearBending,
         LocalChartKind::SectionCut3D,
     ];
 
@@ -87,6 +91,7 @@ impl LocalChartKind {
             LocalChartKind::ChordwiseCp => "-Cp(x/c) — Chordwise Pressure",
             LocalChartKind::SpanwiseLift => "CY(Z), CN(Z) — Spanwise Load",
             LocalChartKind::SpanwiseCirculation => "Γ(Z) — Bound Circulation",
+            LocalChartKind::StructuralShearBending => "Q(Z), M_bend(Z) — Wing Beam Loads",
             LocalChartKind::SectionCut3D => "3D Section Cut — Slice Profile",
         }
     }
@@ -96,6 +101,7 @@ impl LocalChartKind {
             LocalChartKind::ChordwiseCp => "local_chordwise_cp",
             LocalChartKind::SpanwiseLift => "local_spanwise_cy",
             LocalChartKind::SpanwiseCirculation => "local_spanwise_gamma",
+            LocalChartKind::StructuralShearBending => "local_structural_beam",
             LocalChartKind::SectionCut3D => "local_section_cut",
         }
     }
@@ -130,11 +136,21 @@ pub enum ResultsViewMode {
     Split,
 }
 
-/// Active data table inside `Results -> Table / Split`: global flight polars or per-strip NBL loads.
+/// Active data table inside `Results -> Table / Split`: global polars, per-strip NBL, or wing structural beam loads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultsTableMode {
     GlobalPolar,
     StripLoadsNbl,
+    StructuralLoads,
+}
+
+/// Interactive feedback returned from `show_plots_panel` / `show_polar_chart_pane`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlotsInteractionOutcome {
+    /// Non-zero longitudinal CG shift (`delta_xc = new_xc - old_xc`) requested by the live CG slider.
+    pub cg_x_delta: Option<f64>,
+    /// True if the inline 3D section cutting plane coordinate/axis changed.
+    pub section_changed: bool,
 }
 
 /// Persistent UI state for the 2D plots, polar table & multi-run comparison workspace.
@@ -329,7 +345,7 @@ pub fn show_plots_comparison_bar(
     });
 }
 
-/// Render side-by-side Polar and Spanwise/Chordwise/3D-Section interactive plots.
+/// Render side-by-side Polar and Spanwise/Chordwise/Structural/3D-Section interactive plots.
 #[allow(clippy::too_many_arguments)]
 pub fn show_plots_panel(
     ui: &mut Ui,
@@ -339,11 +355,13 @@ pub fn show_plots_panel(
     selected_strip: &mut usize,
     state: &mut PlotsState,
     active_field: ScalarField,
-    section_overlay: Option<(&SectionSlicerConfig, &SectionCutResult)>,
-) {
-    let has_section = section_overlay
-        .map(|(cfg, cut)| cfg.enabled && !cut.segments.is_empty())
-        .unwrap_or(false);
+    section_slicer: &mut SectionSlicerConfig,
+    section_cut: &SectionCutResult,
+    mesh_bounds: ([f32; 3], [f32; 3]),
+    struct_cfg: &StructuralLoadConfig,
+) -> PlotsInteractionOutcome {
+    let mut outcome = PlotsInteractionOutcome::default();
+    let has_section = section_slicer.enabled && !section_cut.segments.is_empty();
     let has_visible_pins = state
         .pinned_runs
         .iter()
@@ -362,7 +380,7 @@ pub fn show_plots_panel(
                 .color(Color32::from_rgb(155, 165, 180)),
             );
         });
-        return;
+        return outcome;
     }
 
     let avail_w = ui.available_width();
@@ -371,7 +389,7 @@ pub fn show_plots_panel(
     // If we only have a 4-col .GEO/.DAT with active 3D section cut (no integral regimes), show full-width section plot!
     if doc.regimes.is_empty() && !has_visible_pins {
         state.local_kind = LocalChartKind::SectionCut3D;
-        show_local_chart_pane(
+        outcome.section_changed |= show_local_chart_pane(
             ui,
             doc,
             doc_rev,
@@ -379,11 +397,14 @@ pub fn show_plots_panel(
             selected_strip,
             state,
             active_field,
-            section_overlay,
+            section_slicer,
+            section_cut,
+            mesh_bounds,
+            struct_cfg,
             avail_w,
             avail_h,
         );
-        return;
+        return outcome;
     }
 
     let half_w = ((avail_w - 14.0) * 0.5).max(220.0);
@@ -392,9 +413,17 @@ pub fn show_plots_panel(
         egui::Vec2::new(avail_w, avail_h),
         egui::Layout::left_to_right(egui::Align::Min),
         |ui| {
-            show_polar_chart_pane(ui, doc, doc_rev, active_regime, state, half_w, avail_h);
+            outcome.cg_x_delta = show_polar_chart_pane(
+                ui,
+                doc,
+                doc_rev,
+                active_regime,
+                state,
+                half_w,
+                avail_h,
+            );
             ui.separator();
-            show_local_chart_pane(
+            outcome.section_changed |= show_local_chart_pane(
                 ui,
                 doc,
                 doc_rev,
@@ -402,15 +431,20 @@ pub fn show_plots_panel(
                 selected_strip,
                 state,
                 active_field,
-                section_overlay,
+                section_slicer,
+                section_cut,
+                mesh_bounds,
+                struct_cfg,
                 half_w,
                 avail_h,
             );
         },
     );
+    outcome
 }
 
-/// Render the left Polar Chart pane (reused both in standard dual-chart view and `Split: Plot + Table` mode).
+/// Render the left Polar Chart pane plus inline static stability & live `Xc` CG re-projection bar.
+/// Returns `Some(delta_xc)` whenever the user drags the instant CG slider.
 pub fn show_polar_chart_pane(
     ui: &mut Ui,
     doc: &StudioDocument,
@@ -419,7 +453,8 @@ pub fn show_polar_chart_pane(
     state: &mut PlotsState,
     width: f32,
     avail_h: f32,
-) {
+) -> Option<f64> {
+    let mut cg_delta = None;
     ui.vertical(|ui| {
         ui.set_width(width);
         let (title, x_label, y_label, series) = collect_polar_chart_series(
@@ -428,7 +463,7 @@ pub fn show_polar_chart_pane(
             state.polar_kind,
             &state.pinned_runs,
         );
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong("Polar:");
             egui::ComboBox::from_id_salt("polar_chart_kind")
                 .selected_text(state.polar_kind.label())
@@ -458,6 +493,66 @@ pub fn show_polar_chart_pane(
                 });
             }
         });
+
+        // Compact Static Stability, Neutral Point X_F, Trim & Zero-Solve Live CG Slider
+        let mut extra_h = 0.0_f32;
+        if doc.regimes.len() >= 2 {
+            let stab = StabilityReport::analyze(&doc.regimes, &doc.mesh.ref_dims, active_regime);
+            ui.horizontal_wrapped(|ui| {
+                if let (Some(xf), Some(sm)) = (stab.neutral_point_x, stab.static_margin_pct) {
+                    let (col, badge) = match stab.stability_class() {
+                        Some(StabilityClass::Stable) => (Color32::from_rgb(95, 226, 152), "Stable"),
+                        Some(StabilityClass::Neutral) => (Color32::from_rgb(248, 206, 92), "Neutral"),
+                        _ => (Color32::from_rgb(255, 118, 108), "Unstable"),
+                    };
+                    ui.label(
+                        RichText::new(format!("⚖ X_F={xf:.3}m | SM={sm:+.1}% ({badge})"))
+                            .small()
+                            .strong()
+                            .color(col),
+                    );
+                }
+                if let Some(a_tr) = stab.alpha_trim_deg {
+                    ui.label(
+                        RichText::new(format!("α_trim={a_tr:+.2}°"))
+                            .small()
+                            .color(Color32::from_rgb(165, 205, 245)),
+                    );
+                }
+                if let Some(k_max) = stab.max_ld {
+                    ui.label(
+                        RichText::new(format!("K_max={k_max:.1}"))
+                            .small()
+                            .color(Color32::from_rgb(190, 210, 232)),
+                    );
+                }
+                if let Some(my_b) = stab.my_beta_deg {
+                    ui.label(
+                        RichText::new(format!("MY_β={my_b:+.4}/°"))
+                            .small()
+                            .color(Color32::from_rgb(175, 215, 185)),
+                    );
+                }
+                let old_xc = doc.mesh.ref_dims.cg.x;
+                let mut cur_xc = old_xc;
+                ui.label(RichText::new("CG Xc:").small());
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut cur_xc)
+                            .speed(0.005)
+                            .suffix(" m"),
+                    )
+                    .on_hover_text(
+                        "Shift longitudinal CG Xc live to re-project MZ(α), static margin, and trim in <0.1 ms without re-solving",
+                    )
+                    .changed()
+                {
+                    cg_delta = Some(cur_xc - old_xc);
+                }
+            });
+            extra_h = 22.0;
+        }
+
         draw_series_in_egui_plot(
             ui,
             (
@@ -469,12 +564,14 @@ pub fn show_polar_chart_pane(
             x_label,
             y_label,
             &series,
-            avail_h - 30.0,
+            avail_h - 32.0 - extra_h,
         );
     });
+    cg_delta
 }
 
-/// Render the right Local Distribution / 3D Section Cut chart pane.
+/// Render the right Local Distribution / Structural Beam / 3D Section Cut chart pane.
+/// Returns `true` if the inline 3D cutting-plane controls were modified.
 #[allow(clippy::too_many_arguments)]
 pub fn show_local_chart_pane(
     ui: &mut Ui,
@@ -484,10 +581,14 @@ pub fn show_local_chart_pane(
     selected_strip: &mut usize,
     state: &mut PlotsState,
     active_field: ScalarField,
-    section_overlay: Option<(&SectionSlicerConfig, &SectionCutResult)>,
+    section_slicer: &mut SectionSlicerConfig,
+    section_cut: &SectionCutResult,
+    mesh_bounds: ([f32; 3], [f32; 3]),
+    struct_cfg: &StructuralLoadConfig,
     width: f32,
     avail_h: f32,
-) {
+) -> bool {
+    let mut section_changed = false;
     ui.vertical(|ui| {
         ui.set_width(width);
         if state.local_kind == LocalChartKind::ChordwiseCp && !doc.mesh.strips.is_empty() {
@@ -500,10 +601,11 @@ pub fn show_local_chart_pane(
             *selected_strip,
             state.local_kind,
             active_field,
-            section_overlay,
+            Some((section_slicer, section_cut)),
+            struct_cfg,
             &state.pinned_runs,
         );
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("local_chart_kind")
                 .selected_text(state.local_kind.label())
                 .show_ui(ui, |ui| {
@@ -549,16 +651,62 @@ pub fn show_local_chart_pane(
                 });
             }
         });
+
+        // Inline 3D Cutting Plane Slider directly above 2D Section Cut chart (replaces separate tab!)
+        let mut extra_h = 0.0_f32;
+        if state.local_kind == LocalChartKind::SectionCut3D {
+            let (bmin, bmax) = mesh_bounds;
+            let (c_min, c_max) = match section_slicer.axis {
+                SectionAxis::SpanZ => (bmin[2], bmax[2]),
+                SectionAxis::StationX => (bmin[0], bmax[0]),
+                SectionAxis::WaterlineY => (bmin[1], bmax[1]),
+            };
+            let safe_max = if (c_max - c_min).abs() < 1.0e-4 {
+                c_min + 1.0
+            } else {
+                c_max
+            };
+            ui.horizontal_wrapped(|ui| {
+                section_changed |= ui.checkbox(&mut section_slicer.enabled, "✂ Active").changed();
+                for ax in SectionAxis::ALL {
+                    if ui
+                        .selectable_value(&mut section_slicer.axis, ax, ax.coord_name())
+                        .changed()
+                    {
+                        let (lo, hi) = match ax {
+                            SectionAxis::SpanZ => (bmin[2], bmax[2]),
+                            SectionAxis::StationX => (bmin[0], bmax[0]),
+                            SectionAxis::WaterlineY => (bmin[1], bmax[1]),
+                        };
+                        section_slicer.coordinate = 0.5 * (lo + hi);
+                        section_changed = true;
+                    }
+                }
+                section_changed |= ui
+                    .add(
+                        egui::Slider::new(&mut section_slicer.coordinate, c_min..=safe_max)
+                            .step_by(0.005),
+                    )
+                    .changed();
+                section_changed |= ui
+                    .checkbox(&mut section_slicer.show_normal_graph, "3D Hedgehog")
+                    .changed();
+            });
+            extra_h = 24.0;
+        }
+
         if series.is_empty()
             && matches!(
                 state.local_kind,
-                LocalChartKind::SpanwiseLift | LocalChartKind::SpanwiseCirculation
+                LocalChartKind::SpanwiseLift
+                    | LocalChartKind::SpanwiseCirculation
+                    | LocalChartKind::StructuralShearBending
             )
         {
             ui.add_space(10.0);
             ui.colored_label(
                 Color32::from_rgb(200, 185, 130),
-                "Strip NBL tables were not present in this .ou report (solve from an .in model for full spanwise strip loads).",
+                "Strip NBL tables were not present in this .ou report (solve from an .in model for full spanwise & structural loads).",
             );
         } else {
             draw_series_in_egui_plot(
@@ -572,10 +720,11 @@ pub fn show_local_chart_pane(
                 &x_label,
                 &y_label,
                 &series,
-                avail_h - 30.0,
+                avail_h - 32.0 - extra_h,
             );
         }
     });
+    section_changed
 }
 
 fn draw_series_in_egui_plot(
@@ -1146,6 +1295,7 @@ pub fn collect_polar_chart_series(
 }
 
 /// Extract active + pinned multi-run series for any [`LocalChartKind`].
+#[allow(clippy::too_many_arguments)]
 pub fn collect_local_chart_series(
     doc: &StudioDocument,
     active_regime: usize,
@@ -1153,12 +1303,17 @@ pub fn collect_local_chart_series(
     kind: LocalChartKind,
     active_field: ScalarField,
     section_overlay: Option<(&SectionSlicerConfig, &SectionCutResult)>,
+    struct_cfg: &StructuralLoadConfig,
     pinned_runs: &[PinnedRun],
 ) -> (String, String, String, Vec<ChartSeries2D>) {
     let (x_label, y_label) = match kind {
         LocalChartKind::ChordwiseCp => ("x / c".to_string(), "-Cp (suction up)".to_string()),
         LocalChartKind::SpanwiseLift => ("Z, m".to_string(), "CY_strip, CN_strip".to_string()),
         LocalChartKind::SpanwiseCirculation => ("Z, m".to_string(), "Gamma".to_string()),
+        LocalChartKind::StructuralShearBending => (
+            "Span Z, m".to_string(),
+            "Shear Q [N], Bending M [N*m]".to_string(),
+        ),
         LocalChartKind::SectionCut3D => {
             let xl = section_overlay
                 .map(|(cfg, _)| cfg.axis.plot_x_label().to_string())
@@ -1182,6 +1337,27 @@ pub fn collect_local_chart_series(
         .map(|r| &r.regime);
 
     match kind {
+        LocalChartKind::StructuralShearBending => {
+            if let Some(rep) = compute_wing_structural_loads(doc, active_regime, struct_cfg) {
+                let shear_pts: Vec<[f64; 2]> =
+                    rep.stations.iter().map(|s| [s.z_m, s.shear_n]).collect();
+                let bend_pts: Vec<[f64; 2]> =
+                    rep.stations.iter().map(|s| [s.z_m, s.bending_nm]).collect();
+                let tors_pts: Vec<[f64; 2]> =
+                    rep.stations.iter().map(|s| [s.z_m, s.torsion_nm]).collect();
+                out.push(ChartSeries2D::line("Shear Q_y(Z) [N]", [72, 180, 255], shear_pts));
+                out.push(ChartSeries2D::line(
+                    "Bending M_bend(Z) [N*m]",
+                    [255, 145, 75],
+                    bend_pts,
+                ));
+                out.push(ChartSeries2D::line(
+                    "Torsion M_tors(Z) [N*m]",
+                    [175, 225, 115],
+                    tors_pts,
+                ));
+            }
+        }
         LocalChartKind::SectionCut3D => {
             if let Some((cfg, cut)) = section_overlay {
                 if !cut.upper_curve.is_empty() {
@@ -1517,6 +1693,7 @@ mod tests {
                 kind,
                 ScalarField::Cp,
                 None,
+                &StructuralLoadConfig::default(),
                 &state.pinned_runs,
             );
             assert!(

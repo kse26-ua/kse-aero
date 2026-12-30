@@ -1,8 +1,8 @@
 [package]
 name = "kse-aero"
-version = "0.1.1"
-edition = "2021"
-rust-version = "1.89"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.95"
 authors = ["Andrii Tatarenkov <andrii.tatarenkov.26@kse.org.ua>"]
 license = "MIT"
 description = "KSE Aero — 3D Aerodynamic Studio for panel-vortex & boundary-layer solving, parametric high-lift design, OpenGL 3D visualization, polar analysis, and Excel reporting."

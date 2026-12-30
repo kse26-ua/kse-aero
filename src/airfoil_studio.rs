@@ -130,11 +130,10 @@ impl AirfoilStudioState {
 
     fn clamp_selection(&mut self, len: usize) {
         self.selected_indices.retain(|&idx| idx < len);
-        if let Some(a) = self.anchor_index {
-            if a >= len {
+        if let Some(a) = self.anchor_index
+            && a >= len {
                 self.anchor_index = None;
             }
-        }
     }
 }
 
@@ -311,8 +310,8 @@ pub fn parse_uiuc_airfoil_dat(
     normalize_single_block(&mut pts);
 
     // Check if unseparated Lednicer (starts near x~0, reaches x~1 in middle, jumps back to x~0)
-    if pts[0][0] < 0.15 {
-        if let Some(jump_idx) = (2..pts.len() - 2).find(|&i| pts[i - 1][0] > 0.85 && pts[i][0] < 0.15)
+    if pts[0][0] < 0.15
+        && let Some(jump_idx) = (2..pts.len() - 2).find(|&i| pts[i - 1][0] > 0.85 && pts[i][0] < 0.15)
         {
             let b0 = pts[..jump_idx].to_vec();
             let b1 = pts[jump_idx..].to_vec();
@@ -321,7 +320,6 @@ pub fn parse_uiuc_airfoil_dat(
             let (upper, lower) = if mean0 >= mean1 { (b0, b1) } else { (b1, b0) };
             return Ok(pack_upper_lower_branches(assign_id, name, &upper, &lower));
         }
-    }
 
     // Standard Selig loop: starts near TE (x~1), sweeps through LE (min x), returns to TE (x~1)
     let le_idx = pts
@@ -673,8 +671,8 @@ pub fn airfoil_thickness_and_camber_pct(af: &AirfoilProfile) -> (f64, f64) {
 fn wings_using_airfoil(input: &PansymInput, af_id: i32) -> Vec<String> {
     let mut names = Vec::new();
     for el in &input.elements {
-        if let ElementSpec::Wing(w) = el {
-            if w.sections.iter().any(|s| s.airfoil_id.abs() == af_id) {
+        if let ElementSpec::Wing(w) = el
+            && w.sections.iter().any(|s| s.airfoil_id.abs() == af_id) {
                 let title = w.name.trim().trim_start_matches('#').trim();
                 names.push(if title.is_empty() {
                     format!("Wing #{}", w.id)
@@ -682,7 +680,6 @@ fn wings_using_airfoil(input: &PansymInput, af_id: i32) -> Vec<String> {
                     format!("#{} {title}", w.id)
                 });
             }
-        }
     }
     names
 }
@@ -713,11 +710,10 @@ pub fn show_airfoil_studio_tab(
         return action;
     }
 
-    if !input.airfoils.iter().any(|a| a.id == state.active_airfoil_id) {
-        if let Some(first_id) = input.airfoils.first().map(|a| a.id) {
+    if !input.airfoils.iter().any(|a| a.id == state.active_airfoil_id)
+        && let Some(first_id) = input.airfoils.first().map(|a| a.id) {
             state.select_airfoil(first_id);
         }
-    }
 
     // Top row: Airfoil selector, Name editor, New, Import/Export .dat, Undo/Redo, Solve
     let airfoil_labels: Vec<(i32, String)> = input
@@ -809,32 +805,24 @@ pub fn show_airfoil_studio_tab(
             .add_enabled(can_undo, egui::Button::new("↺ Undo"))
             .on_hover_text("Undo last airfoil edit (Ctrl+Z)")
             .clicked()
-        {
-            if let Some(af) = input
+            && let Some(af) = input
                 .airfoils
                 .iter_mut()
                 .find(|a| a.id == state.active_airfoil_id)
-            {
-                if state.undo(af) {
+                && state.undo(af) {
                     action.geometry_modified = true;
                 }
-            }
-        }
         if ui
             .add_enabled(can_redo, egui::Button::new("▶ Redo"))
             .on_hover_text("Redo airfoil edit (Ctrl+Y)")
             .clicked()
-        {
-            if let Some(af) = input
+            && let Some(af) = input
                 .airfoils
                 .iter_mut()
                 .find(|a| a.id == state.active_airfoil_id)
-            {
-                if state.redo(af) {
+                && state.redo(af) {
                     action.geometry_modified = true;
                 }
-            }
-        }
 
         ui.toggle_value(&mut state.exaggerate_y, "🔍 2.5x Y-Zoom")
             .on_hover_text("Magnify vertical y/c axis 2.5x for precision contour point fairing");
@@ -984,9 +972,9 @@ pub fn show_airfoil_studio_tab(
                     });
 
                     // Exact numeric coordinates when 1 point is selected
-                    if state.selected_indices.len() == 1 {
-                        if let Some(&idx) = state.selected_indices.iter().next() {
-                            if idx < af.x.len() {
+                    if state.selected_indices.len() == 1
+                        && let Some(&idx) = state.selected_indices.iter().next()
+                            && idx < af.x.len() {
                                 let role = if idx == af.le_index {
                                     "LE"
                                 } else if idx == 0 || idx + 1 == af.x.len() {
@@ -1027,8 +1015,6 @@ pub fn show_airfoil_studio_tab(
                                     }
                                 });
                             }
-                        }
-                    }
 
                     ui.horizontal_wrapped(|ui| {
                         if ui
@@ -1325,7 +1311,7 @@ fn draw_airfoil_canvas(
 
     // Active dragging: live group vertex translation (with Shift single-axis lock!) or marquee rectangle
     if response.dragged() {
-        if let (Some(_v_idx), Some(origin_px), Some(ref snap), Some(cur_px)) = (
+        if let (Some(_v_idx), Some(origin_px), Some(snap), Some(cur_px)) = (
             state.dragging_vertex,
             state.drag_origin_screen,
             &state.drag_snapshot,

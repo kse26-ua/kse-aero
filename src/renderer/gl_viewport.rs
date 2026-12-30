@@ -1,9 +1,9 @@
 //! OpenGL 3.3 Core (`glow`) renderer integrated with `eframe` / `egui_glow`
 //! via `egui::PaintCallback`, including shader-based anti-aliased isolines and
-//! `.PNG` / `.BMP` / OS Clipboard framebuffer capture.
+//! `.PNG` / OS Clipboard framebuffer capture.
 
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use glow::HasContext;
@@ -113,7 +113,6 @@ void main() {
 #[derive(Debug, Clone)]
 pub enum FrameCaptureRequest {
     SavePng(PathBuf),
-    SaveBmp(PathBuf),
     CopyToClipboard,
 }
 
@@ -316,25 +315,27 @@ unsafe fn compile_program(
     vert_src: &str,
     frag_src: &str,
 ) -> Result<glow::Program, String> {
-    let prog = gl
-        .create_program()
-        .map_err(|e| format!("create program: {e}"))?;
-    let vs = compile_shader(gl, glow::VERTEX_SHADER, vert_src)?;
-    let fs = compile_shader(gl, glow::FRAGMENT_SHADER, frag_src)?;
-    gl.attach_shader(prog, vs);
-    gl.attach_shader(prog, fs);
-    gl.link_program(prog);
-    let ok = gl.get_program_link_status(prog);
-    let log = gl.get_program_info_log(prog);
-    gl.detach_shader(prog, vs);
-    gl.detach_shader(prog, fs);
-    gl.delete_shader(vs);
-    gl.delete_shader(fs);
-    if !ok {
-        gl.delete_program(prog);
-        return Err(format!("GLSL link error: {log}"));
+    unsafe {
+        let prog = gl
+            .create_program()
+            .map_err(|e| format!("create program: {e}"))?;
+        let vs = compile_shader(gl, glow::VERTEX_SHADER, vert_src)?;
+        let fs = compile_shader(gl, glow::FRAGMENT_SHADER, frag_src)?;
+        gl.attach_shader(prog, vs);
+        gl.attach_shader(prog, fs);
+        gl.link_program(prog);
+        let ok = gl.get_program_link_status(prog);
+        let log = gl.get_program_info_log(prog);
+        gl.detach_shader(prog, vs);
+        gl.detach_shader(prog, fs);
+        gl.delete_shader(vs);
+        gl.delete_shader(fs);
+        if !ok {
+            gl.delete_program(prog);
+            return Err(format!("GLSL link error: {log}"));
+        }
+        Ok(prog)
     }
-    Ok(prog)
 }
 
 unsafe fn compile_shader(
@@ -342,17 +343,19 @@ unsafe fn compile_shader(
     shader_type: u32,
     src: &str,
 ) -> Result<glow::Shader, String> {
-    let sh = gl
-        .create_shader(shader_type)
-        .map_err(|e| format!("create shader: {e}"))?;
-    gl.shader_source(sh, src);
-    gl.compile_shader(sh);
-    if !gl.get_shader_compile_status(sh) {
-        let log = gl.get_shader_info_log(sh);
-        gl.delete_shader(sh);
-        return Err(format!("GLSL compile error: {log}"));
+    unsafe {
+        let sh = gl
+            .create_shader(shader_type)
+            .map_err(|e| format!("create shader: {e}"))?;
+        gl.shader_source(sh, src);
+        gl.compile_shader(sh);
+        if !gl.get_shader_compile_status(sh) {
+            let log = gl.get_shader_info_log(sh);
+            gl.delete_shader(sh);
+            return Err(format!("GLSL compile error: {log}"));
+        }
+        Ok(sh)
     }
-    Ok(sh)
 }
 
 fn cast_slice_bytes<T>(slice: &[T]) -> &[u8] {
@@ -379,16 +382,18 @@ unsafe fn execute_frame_capture(
     let w = vw.max(1) as usize;
     let h = vh.max(1) as usize;
     let mut raw_bottom_up = vec![0_u8; w * h * 4];
-    gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
-    gl.read_pixels(
-        vx,
-        vy,
-        vw,
-        vh,
-        glow::RGBA,
-        glow::UNSIGNED_BYTE,
-        glow::PixelPackData::Slice(Some(&mut raw_bottom_up)),
-    );
+    unsafe {
+        gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+        gl.read_pixels(
+            vx,
+            vy,
+            vw,
+            vh,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelPackData::Slice(Some(&mut raw_bottom_up)),
+        );
+    }
 
     // Flip OpenGL bottom-to-top rows into top-to-bottom RGBA8
     let row_bytes = w * 4;
@@ -403,10 +408,6 @@ unsafe fn execute_frame_capture(
         FrameCaptureRequest::SavePng(path) => {
             write_rgba_png(path, w as u32, h as u32, &top_down)?;
             Ok(format!("Saved PNG screenshot: {}", path.display()))
-        }
-        FrameCaptureRequest::SaveBmp(path) => {
-            write_rgba_bmp24(path, w as u32, h as u32, &raw_bottom_up)?;
-            Ok(format!("Saved BMP bitmap: {}", path.display()))
         }
         FrameCaptureRequest::CopyToClipboard => {
             copy_rgba_to_clipboard(w, h, &top_down)?;
@@ -428,77 +429,4 @@ pub fn write_rgba_png(path: &Path, width: u32, height: u32, rgba_top_down: &[u8]
         .write_image_data(rgba_top_down)
         .map_err(|e| format!("PNG write error: {e}"))?;
     Ok(())
-}
-
-/// Write an OpenGL bottom-up RGBA8 buffer as a standard 24-bit `.BMP` image.
-pub fn write_rgba_bmp24(
-    path: &Path,
-    width: u32,
-    height: u32,
-    rgba_bottom_up: &[u8],
-) -> Result<(), String> {
-    let w = width as usize;
-    let h = height as usize;
-    if rgba_bottom_up.len() < w.saturating_mul(h).saturating_mul(4) {
-        return Err("RGBA buffer too small for BMP export".into());
-    }
-    let row_unpadded = w * 3;
-    let row_stride = (row_unpadded + 3) & !3;
-    let pixel_data_size = (row_stride * h) as u32;
-    let file_size = 54 + pixel_data_size;
-
-    let file = File::create(path).map_err(|e| format!("Failed to create BMP {}: {e}", path.display()))?;
-    let mut bw = BufWriter::new(file);
-
-    // 14-byte BITMAPFILEHEADER
-    bw.write_all(b"BM").map_err(|e| e.to_string())?;
-    bw.write_all(&file_size.to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&0u32.to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&54u32.to_le_bytes()).map_err(|e| e.to_string())?;
-
-    // 40-byte BITMAPINFOHEADER
-    bw.write_all(&40u32.to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&(width as i32).to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&(height as i32).to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&1u16.to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&24u16.to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&0u32.to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&pixel_data_size.to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&2835i32.to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&2835i32.to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&0u32.to_le_bytes()).map_err(|e| e.to_string())?;
-    bw.write_all(&0u32.to_le_bytes()).map_err(|e| e.to_string())?;
-
-    let mut row_buf = vec![0_u8; row_stride];
-    for y in 0..h {
-        let src_row = y * w * 4;
-        for x in 0..w {
-            let r = rgba_bottom_up[src_row + x * 4];
-            let g = rgba_bottom_up[src_row + x * 4 + 1];
-            let b = rgba_bottom_up[src_row + x * 4 + 2];
-            row_buf[x * 3] = b;
-            row_buf[x * 3 + 1] = g;
-            row_buf[x * 3 + 2] = r;
-        }
-        bw.write_all(&row_buf).map_err(|e| e.to_string())?;
-    }
-    bw.flush().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bmp24_writer_outputs_valid_bitmap_header_and_padded_rows() {
-        let tmp = std::env::temp_dir().join(format!("kse_bmp_test_{}.bmp", std::process::id()));
-        // 3x2 image -> 3*3 = 9 bytes/row -> padded to 12 bytes/row -> 54 + 24 = 78 bytes
-        let rgba = vec![255_u8; 3 * 2 * 4];
-        write_rgba_bmp24(&tmp, 3, 2, &rgba).expect("write bmp");
-        let bytes = std::fs::read(&tmp).expect("read bmp");
-        assert_eq!(&bytes[..2], b"BM");
-        assert_eq!(bytes.len(), 78);
-        let _ = std::fs::remove_file(&tmp);
-    }
 }

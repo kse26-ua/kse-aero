@@ -548,14 +548,13 @@ impl StudioDocument {
     /// Evaluate the requested scalar field for every panel in `self.mesh.panels`.
     pub fn evaluate_panel_scalars(&self, regime_idx: usize, field: ScalarField) -> Vec<f32> {
         let n = self.mesh.panels.len();
-        if field == ScalarField::CustomGeoScalar {
-            if let Some(ref corners) = self.geo_corner_scalars {
+        if field == ScalarField::CustomGeoScalar
+            && let Some(ref corners) = self.geo_corner_scalars {
                 return corners
                     .iter()
                     .map(|c| 0.25 * (c[0] + c[1] + c[2] + c[3]))
                     .collect();
             }
-        }
 
         if field == ScalarField::ElementId
             || (self.regimes.is_empty() && self.geo_corner_scalars.is_none())
@@ -1392,13 +1391,12 @@ pub fn load_legacy_ou(text: &str, ou_path: &Path) -> Result<StudioDocument, Stri
             } else {
                 StudioDocument::from_in_str(&in_text, Some(candidate))
             };
-            if let Ok(mut doc) = maybe_doc {
-                if expected_panels == 0 || doc.mesh.panels.len() == expected_panels {
+            if let Ok(mut doc) = maybe_doc
+                && (expected_panels == 0 || doc.mesh.panels.len() == expected_panels) {
                     doc.source = DocumentSource::LegacyOu(ou_path.to_path_buf());
                     doc.regimes = regimes;
                     return Ok(doc);
                 }
-            }
         }
     }
 
@@ -1685,16 +1683,14 @@ pub fn parse_legacy_ou_str(text: &str) -> Result<Vec<RegimeSolution>, String> {
                     }
                     cur_snap = OuCoeffSnapshot::new(true);
                 } else if l.contains("TOCNOSTX") {
-                    if let Some(res) = extract_after(l, "TOCNOSTX =").or_else(|| extract_after(l, "TOCNOSTX=")) {
-                        if res.is_finite() {
+                    if let Some(res) = extract_after(l, "TOCNOSTX =").or_else(|| extract_after(l, "TOCNOSTX="))
+                        && res.is_finite() {
                             solver_residual = res;
                         }
-                    }
-                    if let Some(it) = extract_after(l, "CISLO ITERACIJ =").or_else(|| extract_after(l, "CISLO ITERACIJ=")) {
-                        if it.is_finite() && it >= 0.0 {
+                    if let Some(it) = extract_after(l, "CISLO ITERACIJ =").or_else(|| extract_after(l, "CISLO ITERACIJ="))
+                        && it.is_finite() && it >= 0.0 {
                             solver_iters = it.round() as usize;
                         }
-                    }
                 } else if l.contains("IBLOCK=") && l.contains("AREA=") {
                     let bid_raw = extract_after(l, "IBLOCK=").unwrap_or(1.0);
                     if !bid_raw.is_finite() || bid_raw < 0.0 {
@@ -1830,16 +1826,14 @@ pub fn parse_legacy_ou_str(text: &str) -> Result<Vec<RegimeSolution>, String> {
                         cur_snap.has_wind = true;
                     }
                 } else if l.contains("CX_TREN=") {
-                    if let Some(v) = extract_after(l, "CX_TREN=") {
-                        if v.is_finite() && v >= 0.0 {
+                    if let Some(v) = extract_after(l, "CX_TREN=")
+                        && v.is_finite() && v >= 0.0 {
                             cur_snap.cx_friction = v;
                         }
-                    }
-                    if let Some(v) = extract_after(l, "CX_SK-Y=") {
-                        if v.is_finite() && v >= 0.0 {
+                    if let Some(v) = extract_after(l, "CX_SK-Y=")
+                        && v.is_finite() && v >= 0.0 {
                             cur_snap.cx_sky = v;
                         }
-                    }
                 } else if l.contains("RASCET INDUKTIWNOGO SOPROTIWLENIQ") {
                     trefftz_rows.clear();
                     let mut k = j + 2;
